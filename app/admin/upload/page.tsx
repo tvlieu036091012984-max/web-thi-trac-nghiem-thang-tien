@@ -28,33 +28,63 @@ export default function UploadExam() {
     }
   }, [router])
 
+  // Nén thông minh: Giữ nét cho biểu đồ/hình vẽ lớn, nén nhẹ cho công thức nhỏ
   const compressImageBase64 = (base64Str: string, contentType: string): Promise<string> => {
     return new Promise((resolve) => {
       const img = new Image()
       img.src = `data:${contentType};base64,${base64Str}`
       img.onload = () => {
         const canvas = document.createElement('canvas')
-        const MAX_HEIGHT = 150
+        const isLargeDiagram = img.height > 100 || img.width > 250
+        const MAX_HEIGHT = isLargeDiagram ? 480 : 90
+        const MAX_WIDTH = isLargeDiagram ? 720 : 400
+
         let width = img.width
         let height = img.height
+
         if (height > MAX_HEIGHT) {
           width = Math.round((width * MAX_HEIGHT) / height)
           height = MAX_HEIGHT
         }
+        if (width > MAX_WIDTH) {
+          height = Math.round((height * MAX_WIDTH) / width)
+          width = MAX_WIDTH
+        }
+
         canvas.width = width
         canvas.height = height
         const ctx = canvas.getContext('2d')
         if (ctx) {
-          ctx.fillStyle = "#FFFFFF" 
+          ctx.fillStyle = "#FFFFFF"
           ctx.fillRect(0, 0, width, height)
           ctx.drawImage(img, 0, 0, width, height)
         }
-        resolve(canvas.toDataURL('image/jpeg', 0.6))
+        resolve(canvas.toDataURL('image/jpeg', isLargeDiagram ? 0.78 : 0.65))
       }
       img.onerror = () => resolve(`data:${contentType};base64,${base64Str}`)
     })
   }
-const parseWordHtml = (html: string) => {
+// Tự động phân loại style: Ảnh đứng riêng 1 dòng -> To rõ giữa trang; Ảnh chung dòng chữ -> Gọn ngang hàng chữ
+  const formatLineImages = (line: string) => {
+    if (!line.includes('<img')) return line
+    const textWithoutTags = line.replace(/<[^>]*>/g, '').trim()
+
+    if (textWithoutTags.length === 0) {
+      // Dòng chỉ chứa hình vẽ / biểu đồ độc lập
+      return line.replace(
+        /style="[^"]*"/gi,
+        'style="display: block; margin: 14px auto; max-height: 360px; max-width: 100%; width: auto; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.12);"'
+      )
+    } else {
+      // Ảnh công thức nằm cùng dòng với chữ hoặc đáp án A, B, C, D
+      return line.replace(
+        /style="[^"]*"/gi,
+        'style="display: inline-block; vertical-align: middle; max-height: 44px; max-width: 100%; width: auto; border-radius: 6px; margin: 0 5px;"'
+      )
+    }
+  }
+
+  const parseWordHtml = (html: string) => {
     const lines = html
       .split(/<\/p>|<br\s*\/?>/i)
       .map(line => {
@@ -70,7 +100,8 @@ const parseWordHtml = (html: string) => {
     let questions: any[] = []
     let currentQ: any = null
 
-    lines.forEach((line) => {
+    lines.forEach((rawLine) => {
+      const line = formatLineImages(rawLine)
       const textOnly = line.replace(/<[^>]*>/g, '').trim()
       const textUpper = textOnly.toUpperCase()
 
@@ -80,7 +111,7 @@ const parseWordHtml = (html: string) => {
 
       if (textUpper.match(/^CÂU\s+\d+[:.]/i)) {
         if (currentQ) questions.push(currentQ)
-        
+
         currentQ = {
           part: currentPart,
           type: currentPart === 1 ? 'single' : currentPart === 2 ? 'true_false' : 'drag_drop',
@@ -89,7 +120,7 @@ const parseWordHtml = (html: string) => {
           dropzones: [],
           correct_answer: null
         }
-        
+
         if (currentPart === 3) {
           const dropzoneMatches = [...textOnly.matchAll(/\[(.*?)\]/g)]
           if (dropzoneMatches.length > 0) {
@@ -140,7 +171,7 @@ const parseWordHtml = (html: string) => {
         if (isAnswer) {
           const isCorrect = textUpper.startsWith('*')
           let cleanLine = line.replace(/^\*?[A-Da-d][.)]\s*/i, '').trim()
-          
+
           if (currentPart === 1) {
             currentQ.options.push(cleanLine)
             if (isCorrect) currentQ.correct_answer = currentQ.options.length - 1
@@ -156,12 +187,11 @@ const parseWordHtml = (html: string) => {
     if (currentQ) questions.push(currentQ)
     return questions
   }
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setLoading(true); setError(''); setSaveSuccess('')
-    
+
     try {
       const reader = new FileReader()
       reader.onload = async (event) => {
@@ -172,7 +202,7 @@ const parseWordHtml = (html: string) => {
               return compressImageBase64(imageBuffer, image.contentType).then(function(compressedSrc) {
                 return {
                   src: compressedSrc,
-                  style: "display: inline-block; vertical-align: middle; max-height: 80px; max-width: 100%; border-radius: 8px; margin: 0 6px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);"
+                  style: "display: inline-block; vertical-align: middle; max-height: 44px; max-width: 100%;"
                 };
               });
             });
@@ -192,7 +222,7 @@ const parseWordHtml = (html: string) => {
   const handleSaveToDatabase = async () => {
     if (parsedData.length === 0) return
     setIsSaving(true); setError(''); setSaveSuccess('')
-    
+
     try {
       const supabase = createClient()
       const currentTeacher = typeof window !== 'undefined' ? localStorage.getItem('teacher_username') || 'ADMIN' : 'ADMIN'
@@ -226,11 +256,16 @@ const parseWordHtml = (html: string) => {
         dropzones: q.dropzones
       }))
 
-      const { error: qError } = await supabase
-        .from('questions')
-        .insert(questionsToInsert)
+      // Chia nhỏ thành từng lô 15 câu để lưu ổn định, không bao giờ quá tải mạng
+      const CHUNK_SIZE = 15
+      for (let i = 0; i < questionsToInsert.length; i += CHUNK_SIZE) {
+        const chunk = questionsToInsert.slice(i, i + CHUNK_SIZE)
+        const { error: qError } = await supabase
+          .from('questions')
+          .insert(chunk)
 
-      if (qError) throw new Error("Lỗi khi lưu câu hỏi: " + qError.message)
+        if (qError) throw new Error(`Lỗi khi lưu câu hỏi (từ câu ${i + 1}): ` + qError.message)
+      }
 
       setSaveSuccess(`🎉 Lưu đề thi thành công! Mã đề của bạn là: ${examData.id}`)
       setParsedData([]) 
@@ -337,7 +372,7 @@ return (
           <div className="p-4 bg-white rounded-full shadow-md group-hover:scale-110 transition-transform mb-3">
             <Upload className="w-8 h-8 text-blue-600" />
           </div>
-          <span className="text-sm font-bold text-blue-700">{loading ? 'Đang đọc file & Nén ảnh sinh động...' : 'Bấm vào đây hoặc Kéo thả file .docx vào nhé!'}</span>
+          <span className="text-sm font-bold text-blue-700">{loading ? 'Đang đọc file & Tối ưu hình ảnh...' : 'Bấm vào đây hoặc Kéo thả file .docx vào nhé!'}</span>
           <span className="text-xs text-slate-400 mt-1">Hỗ trợ định dạng Microsoft Word (.docx)</span>
           <input type="file" accept=".docx" className="hidden" onChange={handleFileUpload} disabled={loading || isSaving} />
         </label>
