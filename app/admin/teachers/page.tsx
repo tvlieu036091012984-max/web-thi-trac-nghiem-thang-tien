@@ -17,9 +17,8 @@ export default function AdminTeachersPage() {
   const [newPhone, setNewPhone] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
 
-  const supabase = createClient()
-
   const fetchTeachers = async () => {
+    const supabase = createClient()
     const { data, error } = await supabase
       .from('teachers')
       .select('*')
@@ -52,6 +51,7 @@ export default function AdminTeachersPage() {
     }
 
     setIsSaving(true)
+    const supabase = createClient()
     const { error } = await supabase.from('teachers').insert([
       {
         name: newName.trim(),
@@ -86,6 +86,7 @@ export default function AdminTeachersPage() {
     }
 
     if (confirm(`Thầy có chắc chắn muốn xóa vĩnh viễn tài khoản của "${name}" không?`)) {
+      const supabase = createClient()
       const { error } = await supabase.from('teachers').delete().eq('id', id)
       if (error) {
         alert('❌ Lỗi khi xóa tài khoản: ' + error.message)
