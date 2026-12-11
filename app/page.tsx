@@ -19,7 +19,10 @@ export default function Home() {
     try {
       const supabase = createClient()
       
-      const { data: examData } = await supabase.from('exams').select('*').order('created_at', { ascending: false })
+      const { data: examData } = await supabase
+        .from('exams')
+        .select('id, title, config, created_at')
+        .order('created_at', { ascending: false })
       if (examData && examData.length > 0) {
         setExams(examData)
         setSelectedExamId(examData[0].id)
@@ -37,7 +40,7 @@ export default function Home() {
       const supabase = createClient()
       const { data } = await supabase
         .from('submissions')
-        .select('*')
+        .select('id, exam_id, student_name, score, created_at')
         .eq('exam_id', examId)
         .order('score', { ascending: false })
         .order('created_at', { ascending: true })

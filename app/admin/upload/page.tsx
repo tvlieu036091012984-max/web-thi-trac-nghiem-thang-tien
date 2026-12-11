@@ -3,8 +3,9 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import * as mammoth from 'mammoth'
-import { Upload, CheckCircle2, AlertCircle, Save, Loader2, Sparkles, FileText, Clock, Home, LayoutDashboard, Lock } from 'lucide-react'
+import { Upload, CheckCircle2, AlertCircle, Save, Loader2, Sparkles, FileText, Clock, Home, LayoutDashboard, Lock, Shuffle, Calculator } from 'lucide-react'
 import { createClient } from '@/utils/supabase/client'
+import { suggestPartScores } from '@/utils/examUtils'
 import Link from 'next/link'
 
 export default function UploadExam() {
@@ -19,6 +20,13 @@ export default function UploadExam() {
   const [closeTime, setCloseTime] = useState('')
   const [timeLimit, setTimeLimit] = useState(40)
   const [examPassword, setExamPassword] = useState('')
+  const [shuffleQuestions, setShuffleQuestions] = useState(true)
+  const [shuffleOptions, setShuffleOptions] = useState(true)
+  const [scoringMode, setScoringMode] = useState<'equal' | 'by_part'>('equal')
+  const [part1Score, setPart1Score] = useState(5)
+  const [part2Score, setPart2Score] = useState(3)
+  const [part3Score, setPart3Score] = useState(2)
+  const [part2Partial, setPart2Partial] = useState(false)
   const router = useRouter()
 
   useEffect(() => {
@@ -59,7 +67,13 @@ export default function UploadExam() {
           ctx.fillRect(0, 0, width, height)
           ctx.drawImage(img, 0, 0, width, height)
         }
-        resolve(canvas.toDataURL('image/jpeg', isLargeDiagram ? 0.78 : 0.65))
+        // Ưu tiên định dạng WebP (nhẹ hơn JPEG 25-35% và giữ nét tốt cho công thức/biểu đồ)
+        const webpData = canvas.toDataURL('image/webp', isLargeDiagram ? 0.8 : 0.7)
+        if (webpData.startsWith('data:image/webp')) {
+          resolve(webpData)
+        } else {
+          resolve(canvas.toDataURL('image/jpeg', isLargeDiagram ? 0.78 : 0.65))
+        }
       }
       img.onerror = () => resolve(`data:${contentType};base64,${base64Str}`)
     })
@@ -210,7 +224,15 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         };
 
         const result = await mammoth.convertToHtml({ arrayBuffer }, options)
-        setParsedData(parseWordHtml(result.value))
+        const parsed = parseWordHtml(result.value)
+        setParsedData(parsed)
+        const p1Count = parsed.filter((q) => q.type === 'single').length
+        const p2Count = parsed.filter((q) => q.type === 'true_false').length
+        const p3Count = parsed.filter((q) => q.type === 'drag_drop').length
+        const suggested = suggestPartScores(p1Count, p2Count, p3Count)
+        setPart1Score(suggested.part1)
+        setPart2Score(suggested.part2)
+        setPart3Score(suggested.part3)
         setLoading(false)
       }
       reader.readAsArrayBuffer(file)
@@ -227,6 +249,10 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       const supabase = createClient()
       const currentTeacher = typeof window !== 'undefined' ? localStorage.getItem('teacher_username') || 'ADMIN' : 'ADMIN'
 
+      const p1Count = parsedData.filter((q) => q.type === 'single').length
+      const p2Count = parsedData.filter((q) => q.type === 'true_false').length
+      const p3Count = parsedData.filter((q) => q.type === 'drag_drop').length
+
       const { data: examData, error: examError } = await supabase
         .from('exams')
         .insert([{ 
@@ -235,8 +261,17 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
             timeLimit: Number(timeLimit) || 40, 
             openTime: openTime ? new Date(openTime).toISOString() : null,
             closeTime: closeTime ? new Date(closeTime).toISOString() : null,
-            shuffle: false, 
-            showScoreAfter: true 
+            shuffle: shuffleQuestions || shuffleOptions,
+            shuffleQuestions,
+            shuffleOptions,
+            showScoreAfter: true,
+            scoring: {
+              mode: scoringMode,
+              part1: p1Count > 0 ? Math.max(0, Number(part1Score) || 0) : 0,
+              part2: p2Count > 0 ? Math.max(0, Number(part2Score) || 0) : 0,
+              part3: p3Count > 0 ? Math.max(0, Number(part3Score) || 0) : 0,
+              part2Partial
+            }
           },
           exam_password: examPassword ? examPassword.trim() : null,
           created_by: currentTeacher 
@@ -366,6 +401,189 @@ return (
             />
           </div>
         </div>
+
+        {/* CẤU HÌNH ĐẢO ĐỀ & THANG ĐIỂM 10 */}
+        {(() => {
+          const p1Count = parsedData.filter((q) => q.type === 'single').length
+          const p2Count = parsedData.filter((q) => q.type === 'true_false').length
+          const p3Count = parsedData.filter((q) => q.type === 'drag_drop').length
+          const hasParsed = parsedData.length > 0
+          const activeSum = Number(
+            (
+              ((!hasParsed || p1Count > 0) ? (Number(part1Score) || 0) : 0) +
+              ((!hasParsed || p2Count > 0) ? (Number(part2Score) || 0) : 0) +
+              ((!hasParsed || p3Count > 0) ? (Number(part3Score) || 0) : 0)
+            ).toFixed(2)
+          )
+
+          const handleAutoBalance = () => {
+            if (hasParsed) {
+              const s = suggestPartScores(p1Count, p2Count, p3Count)
+              setPart1Score(s.part1)
+              setPart2Score(s.part2)
+              setPart3Score(s.part3)
+            } else {
+              setPart1Score(5); setPart2Score(3); setPart3Score(2)
+            }
+          }
+
+          return (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              {/* Khối Đảo Đề */}
+              <div className="bg-indigo-50/60 p-5 rounded-2xl border border-indigo-100 space-y-3">
+                <div className="flex items-center text-xs font-black text-indigo-800 uppercase tracking-wider">
+                  <Shuffle className="w-4 h-4 mr-1.5 text-indigo-600" /> Cấu hình đảo đề (cả 3 phần)
+                </div>
+
+                <label className="flex items-start gap-3 p-3 bg-white rounded-xl border border-indigo-100 cursor-pointer hover:border-indigo-300 transition">
+                  <input
+                    type="checkbox"
+                    checked={shuffleQuestions}
+                    onChange={(e) => setShuffleQuestions(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-indigo-600 rounded"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Đảo thứ tự câu hỏi trong từng phần</div>
+                    <div className="text-[11px] text-slate-500">Giữ nguyên Phần I → II → III, tự đánh lại số Câu 1, 2, 3...</div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-3 bg-white rounded-xl border border-indigo-100 cursor-pointer hover:border-indigo-300 transition">
+                  <input
+                    type="checkbox"
+                    checked={shuffleOptions}
+                    onChange={(e) => setShuffleOptions(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-indigo-600 rounded"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Đảo đáp án & phương án của từng câu</div>
+                    <div className="text-[11px] text-slate-500">Đảo A/B/C/D, các ý Đúng/Sai và danh sách từ khóa kéo thả.</div>
+                  </div>
+                </label>
+              </div>
+
+              {/* Khối Thang Điểm */}
+              <div className="bg-emerald-50/60 p-5 rounded-2xl border border-emerald-100 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center text-xs font-black text-emerald-800 uppercase tracking-wider">
+                    <Calculator className="w-4 h-4 mr-1.5 text-emerald-600" /> Thang điểm (Tổng 10 điểm)
+                  </span>
+                  {scoringMode === 'by_part' && (
+                    <button
+                      type="button"
+                      onClick={handleAutoBalance}
+                      className="text-[11px] font-bold text-emerald-700 bg-white px-2.5 py-1 rounded-lg border border-emerald-200 hover:bg-emerald-100 transition"
+                    >
+                      Tự cân bằng 10đ
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScoringMode('equal')}
+                    className={`p-2.5 rounded-xl text-xs font-bold border transition ${scoringMode === 'equal' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                  >
+                    Chia đều mọi câu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScoringMode('by_part')}
+                    className={`p-2.5 rounded-xl text-xs font-bold border transition ${scoringMode === 'by_part' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                  >
+                    Tùy chỉnh từng phần
+                  </button>
+                </div>
+
+                {scoringMode === 'by_part' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="bg-white p-2.5 rounded-xl border border-emerald-100">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                          Phần I {hasParsed ? `(${p1Count} câu)` : ''}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          max="10"
+                          disabled={hasParsed && p1Count === 0}
+                          value={hasParsed && p1Count === 0 ? 0 : part1Score}
+                          onChange={(e) => setPart1Score(Number(e.target.value))}
+                          className="w-full p-1.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 disabled:bg-slate-100"
+                        />
+                        {hasParsed && p1Count > 0 && activeSum > 0 && (
+                          <div className="text-[10px] text-emerald-600 font-semibold mt-1">
+                            {(((Number(part1Score) || 0) / activeSum) * 10 / p1Count).toFixed(2)}đ/câu
+                          </div>
+                        )}
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-emerald-100">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                          Phần II {hasParsed ? `(${p2Count} câu)` : ''}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          max="10"
+                          disabled={hasParsed && p2Count === 0}
+                          value={hasParsed && p2Count === 0 ? 0 : part2Score}
+                          onChange={(e) => setPart2Score(Number(e.target.value))}
+                          className="w-full p-1.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 disabled:bg-slate-100"
+                        />
+                        {hasParsed && p2Count > 0 && activeSum > 0 && (
+                          <div className="text-[10px] text-emerald-600 font-semibold mt-1">
+                            {(((Number(part2Score) || 0) / activeSum) * 10 / p2Count).toFixed(2)}đ/câu
+                          </div>
+                        )}
+                      </div>
+                      <div className="bg-white p-2.5 rounded-xl border border-emerald-100">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                          Phần III {hasParsed ? `(${p3Count} câu)` : ''}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          max="10"
+                          disabled={hasParsed && p3Count === 0}
+                          value={hasParsed && p3Count === 0 ? 0 : part3Score}
+                          onChange={(e) => setPart3Score(Number(e.target.value))}
+                          className="w-full p-1.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 disabled:bg-slate-100"
+                        />
+                        {hasParsed && p3Count > 0 && activeSum > 0 && (
+                          <div className="text-[10px] text-emerald-600 font-semibold mt-1">
+                            {(((Number(part3Score) || 0) / activeSum) * 10 / p3Count).toFixed(2)}đ/câu
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className={`text-[11px] font-bold px-3 py-1.5 rounded-lg ${activeSum === 10 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {activeSum === 10
+                        ? '✅ Tổng điểm 3 phần: đúng 10 / 10 điểm.'
+                        : `⚠️ Tổng hiện tại: ${activeSum} điểm (khi chấm hệ thống sẽ tự quy đổi theo tỷ lệ về thang 10).`}
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-start gap-2.5 p-2.5 bg-white rounded-xl border border-emerald-100 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={part2Partial}
+                    onChange={(e) => setPart2Partial(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-emerald-600 rounded"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    Chấm điểm thành phần Phần II Đúng/Sai (1 ý = 10%, 2 ý = 25%, 3 ý = 50%, 4 ý = 100%)
+                  </span>
+                </label>
+              </div>
+            </div>
+          )
+        })()}
         
         {/* KHU VỰC UPLOAD FILE */}
         <label className="flex flex-col items-center justify-center w-full h-48 border-3 border-dashed border-blue-300 rounded-3xl cursor-pointer bg-blue-50/60 hover:bg-blue-100/60 transition group mb-8 shadow-sm">
