@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { GraduationCap, Lock, User, ShieldCheck, Loader2 } from 'lucide-react'
-import { createClient } from '@/utils/supabase/client'
 
 export default function AdminLoginPage() {
   const [username, setUsername] = useState('')
@@ -20,41 +19,19 @@ export default function AdminLoginPage() {
     const cleanUser = username.trim().replace(/^@/, '')
 
     try {
-      // 1. Kiểm tra tài khoản ADMIN tối cao của thầy
-      if (cleanUser.toUpperCase() === 'ADMIN' && password === 'luuvanglien0410') {
-        localStorage.setItem('user_role', 'ADMIN')
-        localStorage.setItem('user_name', 'Thầy Trần Văn Liệu (Admin)')
-        localStorage.setItem('teacher_username', 'ADMIN')
-        router.push('/admin/dashboard')
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanUser, password }),
+      })
+      const json = await res.json()
+
+      if (!res.ok) {
+        setError(json.error || 'Tên đăng nhập hoặc mật khẩu không chính xác!')
         return
       }
 
-      // 2. Tra cứu tài khoản giáo viên / trợ giảng trực tiếp từ bảng teachers trên Supabase
-      const supabase = createClient()
-      const { data: teacherFound, error: dbError } = await supabase
-        .from('teachers')
-        .select('*')
-        .ilike('username', cleanUser)
-        .maybeSingle()
-
-      if (dbError) {
-        console.error('Lỗi kết nối Supabase:', dbError.message)
-      }
-
-      // 3. Kiểm tra khớp đúng mật khẩu và trạng thái hoạt động
-      if (teacherFound && teacherFound.password === password && teacherFound.status === 'Hoạt động') {
-        const isTopAdmin =
-          teacherFound.username.toLowerCase() === 'thaylieu' ||
-          teacherFound.role === 'ADMIN Tối Cao'
-
-        localStorage.setItem('user_role', isTopAdmin ? 'ADMIN' : 'GIAOVIEN')
-        localStorage.setItem('user_name', teacherFound.name)
-        localStorage.setItem('teacher_username', teacherFound.username)
-        router.push('/admin/dashboard')
-        return
-      }
-
-      setError('Tên đăng nhập hoặc mật khẩu không chính xác!')
+      router.push('/admin/dashboard')
     } catch (err) {
       console.error('Lỗi đăng nhập:', err)
       setError('Có lỗi xảy ra khi kết nối máy chủ, vui lòng thử lại!')

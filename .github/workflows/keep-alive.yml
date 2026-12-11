@@ -1,0 +1,25 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Chạy tự động mỗi 3 ngày lúc 02:00 UTC (09:00 giờ Việt Nam) để Supabase Free không bị Auto-Pause sau 7 ngày
+    - cron: '0 2 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/health endpoint
+        env:
+          APP_URL: ${{ vars.APP_URL || secrets.APP_URL || 'https://web-thi-trac-nghiem-thang-tien-msmw.vercel.app' }}
+        run: |
+          echo "Pinging ${APP_URL}/api/health ..."
+          HTTP_STATUS=$(curl -sS -o /tmp/health_resp.txt -w "%{http_code}" "${APP_URL}/api/health")
+          cat /tmp/health_resp.txt
+          echo ""
+          echo "HTTP Status: ${HTTP_STATUS}"
+          if [ "${HTTP_STATUS}" -ne 200 ]; then
+            echo "Keep-alive ping failed with status ${HTTP_STATUS}"
+            exit 1
+          fi

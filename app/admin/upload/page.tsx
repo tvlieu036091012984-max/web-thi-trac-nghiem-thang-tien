@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import * as mammoth from 'mammoth'
 import { Upload, CheckCircle2, AlertCircle, Save, Loader2, Sparkles, FileText, Clock, Home, LayoutDashboard, Lock, Shuffle, Calculator } from 'lucide-react'
-import { createClient } from '@/utils/supabase/client'
 import { suggestPartScores } from '@/utils/examUtils'
 import Link from 'next/link'
 
@@ -30,11 +29,33 @@ export default function UploadExam() {
   const router = useRouter()
 
   useEffect(() => {
-    const role = localStorage.getItem('user_role')
-    if (!role) {
-      router.push('/admin/login')
+    const checkAuth = async () => {
+      try {
+        const res = await fetch('/api/admin/auth')
+        if (!res.ok) router.push('/admin/login')
+      } catch {
+        router.push('/admin/login')
+      }
     }
+    checkAuth()
   }, [router])
+
+  const uploadCompressedImage = async (dataUrl: string): Promise<string> => {
+    try {
+      const res = await fetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json.url) return json.url
+      }
+    } catch {
+      // Fallback sang WebP Base64 nếu chưa tạo bucket Storage
+    }
+    return dataUrl
+  }
 
   // Nén thông minh: Giữ nét cho biểu đồ/hình vẽ lớn, nén nhẹ cho công thức nhỏ
   const compressImageBase64 = (base64Str: string, contentType: string): Promise<string> => {
@@ -214,10 +235,12 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
           convertImage: mammoth.images.imgElement(function(image) {
             return image.read("base64").then(function(imageBuffer) {
               return compressImageBase64(imageBuffer, image.contentType).then(function(compressedSrc) {
-                return {
-                  src: compressedSrc,
-                  style: "display: inline-block; vertical-align: middle; max-height: 44px; max-width: 100%;"
-                };
+                return uploadCompressedImage(compressedSrc).then(function(finalSrc) {
+                  return {
+                    src: finalSrc,
+                    style: "display: inline-block; vertical-align: middle; max-height: 44px; max-width: 100%;"
+                  };
+                });
               });
             });
           })
@@ -246,19 +269,17 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setIsSaving(true); setError(''); setSaveSuccess('')
 
     try {
-      const supabase = createClient()
-      const currentTeacher = typeof window !== 'undefined' ? localStorage.getItem('teacher_username') || 'ADMIN' : 'ADMIN'
-
       const p1Count = parsedData.filter((q) => q.type === 'single').length
       const p2Count = parsedData.filter((q) => q.type === 'true_false').length
       const p3Count = parsedData.filter((q) => q.type === 'drag_drop').length
 
-      const { data: examData, error: examError } = await supabase
-        .from('exams')
-        .insert([{ 
-          title: examTitle, 
-          config: { 
-            timeLimit: Number(timeLimit) || 40, 
+      const res = await fetch('/api/admin/exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: examTitle,
+          config: {
+            timeLimit: Number(timeLimit) || 40,
             openTime: openTime ? new Date(openTime).toISOString() : null,
             closeTime: closeTime ? new Date(closeTime).toISOString() : null,
             shuffle: shuffleQuestions || shuffleOptions,
@@ -270,40 +291,19 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
               part1: p1Count > 0 ? Math.max(0, Number(part1Score) || 0) : 0,
               part2: p2Count > 0 ? Math.max(0, Number(part2Score) || 0) : 0,
               part3: p3Count > 0 ? Math.max(0, Number(part3Score) || 0) : 0,
-              part2Partial
-            }
+              part2Partial,
+            },
           },
           exam_password: examPassword ? examPassword.trim() : null,
-          created_by: currentTeacher 
-        }])
-        .select()
-        .single()
+          questions: parsedData,
+        }),
+      })
 
-      if (examError) throw new Error("Lỗi khi tạo đề thi: " + examError.message)
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Lỗi khi lưu đề thi!')
 
-      const questionsToInsert = parsedData.map(q => ({
-        exam_id: examData.id,
-        part: q.part,
-        type: q.type,
-        content: q.content,
-        options: q.options,
-        correct_answer: q.correct_answer,
-        dropzones: q.dropzones
-      }))
-
-      // Chia nhỏ thành từng lô 15 câu để lưu ổn định, không bao giờ quá tải mạng
-      const CHUNK_SIZE = 15
-      for (let i = 0; i < questionsToInsert.length; i += CHUNK_SIZE) {
-        const chunk = questionsToInsert.slice(i, i + CHUNK_SIZE)
-        const { error: qError } = await supabase
-          .from('questions')
-          .insert(chunk)
-
-        if (qError) throw new Error(`Lỗi khi lưu câu hỏi (từ câu ${i + 1}): ` + qError.message)
-      }
-
-      setSaveSuccess(`🎉 Lưu đề thi thành công! Mã đề của bạn là: ${examData.id}`)
-      setParsedData([]) 
+      setSaveSuccess(`🎉 Lưu đề thi thành công! Mã đề của bạn là: ${json.exam.id}`)
+      setParsedData([])
     } catch (err: any) {
       setError(err.message)
     } finally {

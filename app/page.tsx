@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { createClient } from '@/utils/supabase/client'
 import { GraduationCap, ArrowRight, Trophy, Clock, Sparkles, UserCheck, Shield, BookOpen, Loader2, Calendar } from 'lucide-react'
 import Link from 'next/link'
 
@@ -17,17 +16,15 @@ export default function Home() {
 
   const fetchHomeData = async () => {
     try {
-      const supabase = createClient()
-      
-      const { data: examData } = await supabase
-        .from('exams')
-        .select('id, title, config, created_at')
-        .order('created_at', { ascending: false })
-      if (examData && examData.length > 0) {
-        setExams(examData)
+      const res = await fetch('/api/home')
+      if (!res.ok) throw new Error('Không thể tải dữ liệu trang chủ')
+      const json = await res.json()
+      const examData = json.exams || []
+      setExams(examData)
+      if (examData.length > 0) {
         setSelectedExamId(examData[0].id)
-        fetchLeaderboard(examData[0].id)
       }
+      setLeaderboard(json.leaderboard || [])
       setLoading(false)
     } catch (err) {
       console.error("Lỗi tải trang chủ:", err)
@@ -37,15 +34,10 @@ export default function Home() {
 
   const fetchLeaderboard = async (examId: string) => {
     try {
-      const supabase = createClient()
-      const { data } = await supabase
-        .from('submissions')
-        .select('id, exam_id, student_name, score, created_at')
-        .eq('exam_id', examId)
-        .order('score', { ascending: false })
-        .order('created_at', { ascending: true })
-        .limit(10)
-      if (data) setLeaderboard(data)
+      const res = await fetch(`/api/home?examId=${encodeURIComponent(examId)}`)
+      if (!res.ok) return
+      const json = await res.json()
+      setLeaderboard(json.leaderboard || [])
     } catch (err) {
       console.error("Lỗi tải bảng xếp hạng:", err)
     }

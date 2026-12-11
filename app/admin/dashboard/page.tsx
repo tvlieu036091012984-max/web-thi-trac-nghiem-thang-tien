@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/utils/supabase/client'
 import {
   Copy,
   Check,
@@ -75,51 +74,38 @@ export default function AdminDashboard() {
   const router = useRouter()
 
   useEffect(() => {
-    const role = localStorage.getItem('user_role')
-    const tUser = localStorage.getItem('teacher_username') || 'ADMIN'
-
-    if (!role) {
-      router.push('/admin/login')
-      return
+    const verifyAndLoad = async () => {
+      try {
+        const authRes = await fetch('/api/admin/auth')
+        if (!authRes.ok) {
+          router.push('/admin/login')
+          return
+        }
+        const authJson = await authRes.json()
+        setUserRole(authJson.user?.role || '')
+        setTeacherUsername(authJson.user?.username || 'ADMIN')
+        await fetchData()
+      } catch {
+        router.push('/admin/login')
+      }
     }
-    setUserRole(role)
-    setTeacherUsername(tUser)
-    fetchData()
+    verifyAndLoad()
   }, [router])
 
   const fetchData = async () => {
     try {
-      const supabase = createClient()
-
-      // 1. Chỉ lấy các cột cần thiết để tiết kiệm băng thông Supabase Free
-      const { data: examData } = await supabase
-        .from('exams')
-        .select('id, title, config, exam_password, created_at, created_by')
-        .order('created_at', { ascending: false })
-      if (examData) {
-        setExams(examData as ExamRecord[])
+      const res = await fetch('/api/admin/exams')
+      if (res.status === 401) {
+        router.push('/admin/login')
+        return
       }
-
-      // 2. Lấy bảng điểm gọn (không kéo cột answers_log nặng)
-      const { data: subData, error: subError } = await supabase
-        .from('submissions')
-        .select('id, exam_id, student_name, score, created_at')
-
-      if (subError) {
-        // Fallback nếu bảng chưa có cột created_at
-        const { data: fallbackSub, error: fbError } = await supabase
-          .from('submissions')
-          .select('id, exam_id, student_name, score')
-        if (fbError) {
-          alert('Lỗi tải điểm từ hệ thống: ' + fbError.message)
-          console.error('Lỗi tải submissions:', fbError)
-        } else if (fallbackSub) {
-          setSubmissions([...(fallbackSub as SubmissionSummary[])].reverse())
-        }
-      } else if (subData) {
-        setSubmissions([...(subData as SubmissionSummary[])].reverse())
+      const json = await res.json()
+      if (!res.ok) {
+        alert('Lỗi tải dữ liệu hệ thống: ' + (json.error || 'Không xác định'))
+      } else {
+        setExams((json.exams || []) as ExamRecord[])
+        setSubmissions((json.submissions || []) as SubmissionSummary[])
       }
-
       setLoading(false)
     } catch (err: any) {
       console.error('Lỗi tải dữ liệu tổng quát:', err)
@@ -148,19 +134,20 @@ export default function AdminDashboard() {
 
     setLoadingCounts(true)
     try {
-      const supabase = createClient()
-      const { data: qTypes } = await supabase.from('questions').select('type').eq('exam_id', exam.id)
-      const list = qTypes || []
-      const p1 = list.filter((q) => q.type === 'single').length
-      const p2 = list.filter((q) => q.type === 'true_false').length
-      const p3 = list.filter((q) => q.type === 'drag_drop').length
-      setEditPartCounts({ p1, p2, p3 })
+      const res = await fetch(`/api/admin/exams?examId=${encodeURIComponent(exam.id)}&countsOnly=1`)
+      if (res.ok) {
+        const counts = await res.json()
+        const p1 = Number(counts.p1) || 0
+        const p2 = Number(counts.p2) || 0
+        const p3 = Number(counts.p3) || 0
+        setEditPartCounts({ p1, p2, p3 })
 
-      if (!scoring) {
-        const suggested = suggestPartScores(p1, p2, p3)
-        setEditPart1Score(suggested.part1)
-        setEditPart2Score(suggested.part2)
-        setEditPart3Score(suggested.part3)
+        if (!scoring) {
+          const suggested = suggestPartScores(p1, p2, p3)
+          setEditPart1Score(suggested.part1)
+          setEditPart2Score(suggested.part2)
+          setEditPart3Score(suggested.part3)
+        }
       }
     } catch (err) {
       console.error('Lỗi đếm số câu hỏi:', err)
@@ -175,7 +162,6 @@ export default function AdminDashboard() {
     setIsSavingEdit(true)
 
     try {
-      const supabase = createClient()
       const updatedConfig = {
         ...(editingExam.config || {}),
         timeLimit: Number(editTimeLimit) || 40,
@@ -195,16 +181,19 @@ export default function AdminDashboard() {
 
       const trimmedPassword = editPassword.trim() ? editPassword.trim() : null
 
-      const { error } = await supabase
-        .from('exams')
-        .update({
+      const res = await fetch('/api/admin/exams', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingExam.id,
           title: editTitle.trim() || editingExam.title,
           config: updatedConfig,
           exam_password: trimmedPassword,
-        })
-        .eq('id', editingExam.id)
+        }),
+      })
 
-      if (error) throw error
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu thay đổi')
 
       setExams((prev) =>
         prev.map((ex) =>
@@ -241,11 +230,9 @@ export default function AdminDashboard() {
 
     if (!confirm('Thầy có chắc chắn muốn xóa đề thi này (và toàn bộ điểm liên quan) không?')) return
     try {
-      const supabase = createClient()
-      await supabase.from('submissions').delete().eq('exam_id', examId)
-      await supabase.from('questions').delete().eq('exam_id', examId)
-      const { error } = await supabase.from('exams').delete().eq('id', examId)
-      if (error) throw error
+      const res = await fetch(`/api/admin/exams?id=${encodeURIComponent(examId)}`, { method: 'DELETE' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Không thể xóa đề thi')
       setExams((prev) => prev.filter((e) => e.id !== examId))
       setSubmissions((prev) => prev.filter((s) => s.exam_id !== examId))
     } catch (err: any) {
@@ -301,25 +288,9 @@ export default function AdminDashboard() {
     }
 
     try {
-      const supabase = createClient()
-
-      const { error: errSub } = await supabase
-        .from('submissions')
-        .delete()
-        .neq('id', '00000000-0000-0000-0000-000000000000')
-      if (errSub) throw new Error('Lỗi khi xóa submissions: ' + errSub.message)
-
-      const { error: errQ } = await supabase
-        .from('questions')
-        .delete()
-        .neq('id', '00000000-0000-0000-0000-000000000000')
-      if (errQ) throw new Error('Lỗi khi xóa questions: ' + errQ.message)
-
-      const { error: errExam } = await supabase
-        .from('exams')
-        .delete()
-        .neq('id', '00000000-0000-0000-0000-000000000000')
-      if (errExam) throw new Error('Lỗi khi xóa exams: ' + errExam.message)
+      const res = await fetch('/api/admin/exams?resetAll=1', { method: 'DELETE' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Không thể reset hệ thống')
 
       alert('🎉 Đã reset hệ thống thành công! Toàn bộ dữ liệu cũ đã được làm sạch cho năm học mới.')
       window.location.reload()
@@ -401,7 +372,8 @@ export default function AdminDashboard() {
             )}
 
             <button
-              onClick={() => {
+              onClick={async () => {
+                await fetch('/api/admin/auth', { method: 'DELETE' })
                 localStorage.removeItem('user_role')
                 localStorage.removeItem('user_name')
                 localStorage.removeItem('teacher_username')

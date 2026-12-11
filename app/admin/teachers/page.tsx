@@ -1,11 +1,12 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { UserPlus, Shield, Trash2, ArrowLeft, CheckCircle2, User, Lock, Sparkles, Loader2 } from 'lucide-react'
 import Link from 'next/link'
-import { createClient } from '@/utils/supabase/client'
 
 export default function AdminTeachersPage() {
+  const router = useRouter()
   const [teachers, setTeachers] = useState<any[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -18,23 +19,32 @@ export default function AdminTeachersPage() {
   const [successMsg, setSuccessMsg] = useState('')
 
   const fetchTeachers = async () => {
-    const supabase = createClient()
-    const { data, error } = await supabase
-      .from('teachers')
-      .select('*')
-      .order('id', { ascending: true })
-
-    if (!error && data) {
-      setTeachers(data)
-    } else {
-      console.error('Lỗi tải danh sách giáo viên:', error?.message)
+    try {
+      const res = await fetch('/api/admin/teachers')
+      if (res.status === 401) {
+        router.push('/admin/login')
+        return
+      }
+      if (res.status === 403) {
+        router.push('/admin/dashboard')
+        return
+      }
+      const json = await res.json()
+      if (res.ok) {
+        setTeachers(json.teachers || [])
+      } else {
+        console.error('Lỗi tải danh sách giáo viên:', json.error)
+      }
+    } catch (err) {
+      console.error('Lỗi tải danh sách giáo viên:', err)
+    } finally {
+      setIsLoaded(true)
     }
-    setIsLoaded(true)
   }
 
   useEffect(() => {
     fetchTeachers()
-  }, [])
+  }, [router])
 
   const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -51,32 +61,35 @@ export default function AdminTeachersPage() {
     }
 
     setIsSaving(true)
-    const supabase = createClient()
-    const { error } = await supabase.from('teachers').insert([
-      {
-        name: newName.trim(),
-        username: cleanUsername,
-        password: newPassword.trim(),
-        role: newRole,
-        phone: newPhone.trim() || 'Chưa cập nhật',
-        status: 'Hoạt động'
+    try {
+      const res = await fetch('/api/admin/teachers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newName.trim(),
+          username: cleanUsername,
+          password: newPassword.trim(),
+          role: newRole,
+          phone: newPhone.trim() || 'Chưa cập nhật',
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        alert('❌ Lỗi lưu tài khoản lên hệ thống: ' + (json.error || 'Không xác định'))
+        return
       }
-    ])
-    setIsSaving(false)
 
-    if (error) {
-      alert('❌ Lỗi lưu tài khoản lên hệ thống: ' + error.message)
-      return
+      await fetchTeachers()
+      setSuccessMsg(`Đã cấp tài khoản thành công cho: ${newName.trim()} (@${cleanUsername})!`)
+      setShowModal(false)
+      setNewName('')
+      setNewUsername('')
+      setNewPassword('')
+      setNewPhone('')
+      setTimeout(() => setSuccessMsg(''), 4000)
+    } finally {
+      setIsSaving(false)
     }
-
-    await fetchTeachers()
-    setSuccessMsg(`Đã cấp tài khoản thành công cho: ${newName.trim()} (@${cleanUsername})!`)
-    setShowModal(false)
-    setNewName('')
-    setNewUsername('')
-    setNewPassword('')
-    setNewPhone('')
-    setTimeout(() => setSuccessMsg(''), 4000)
   }
 
   const handleDeleteTeacher = async (id: number, name: string, username: string) => {
@@ -86,10 +99,10 @@ export default function AdminTeachersPage() {
     }
 
     if (confirm(`Thầy có chắc chắn muốn xóa vĩnh viễn tài khoản của "${name}" không?`)) {
-      const supabase = createClient()
-      const { error } = await supabase.from('teachers').delete().eq('id', id)
-      if (error) {
-        alert('❌ Lỗi khi xóa tài khoản: ' + error.message)
+      const res = await fetch(`/api/admin/teachers?id=${encodeURIComponent(String(id))}`, { method: 'DELETE' })
+      const json = await res.json()
+      if (!res.ok) {
+        alert('❌ Lỗi khi xóa tài khoản: ' + (json.error || 'Không xác định'))
         return
       }
       setTeachers((prev) => prev.filter((t) => t.id !== id))

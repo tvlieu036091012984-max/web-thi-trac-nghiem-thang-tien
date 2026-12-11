@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, Suspense } from 'react'
 import { useParams } from 'next/navigation'
 import { Clock, AlertTriangle, Send, Loader2, User, Sparkles, BookOpen, Award, Lock, RotateCcw } from 'lucide-react'
 import { DndContext, useDraggable, useDroppable, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
-import { createClient } from '@/utils/supabase/client'
 import {
   ExamRecord,
   QuestionRecord,
@@ -13,7 +12,6 @@ import {
   ShuffledTrueFalseOption,
   ScoreResult,
   prepareExamQuestions,
-  calculateExamScore,
   countAnsweredQuestions,
   stripQuestionNumberPrefix,
   stripSubOptionPrefix,
@@ -29,10 +27,19 @@ interface ExamOrderMap {
 
 interface ExamDraft {
   studentName: string
+  passwordUsed?: string
   answers: Record<string, any>
   endTime: number
   orderMap: ExamOrderMap
 }
+
+interface WindowStatus {
+  isOpen: boolean
+  status: 'normal' | 'not_opened' | 'closed'
+  timeIso?: string
+}
+
+type ReviewKeyMap = Record<string, { correct_answer?: any; tfCorrects?: boolean[] }>
 
 function extractOrderMap(prepared: PreparedQuestion[]): ExamOrderMap {
   const questionIds = prepared.map((q) => q.id)
@@ -77,9 +84,9 @@ function rebuildFromOrderMap(rawQuestions: QuestionRecord[], orderMap: ExamOrder
           ? order.map((origIdx) => ({
               origIdx,
               text: opts[origIdx]?.text ?? '',
-              correct: Boolean(opts[origIdx]?.correct),
+              correct: false,
             }))
-          : opts.map((opt, origIdx) => ({ origIdx, text: opt.text, correct: Boolean(opt.correct) }))
+          : opts.map((opt, origIdx) => ({ origIdx, text: opt.text, correct: false }))
       rebuilt.push({ ...q, displayOptions })
     } else {
       const baseItems = buildDropItems(q)
@@ -172,9 +179,14 @@ function ExamContent() {
   const draftStorageKey = `exam_draft_${examId}`
 
   const [examData, setExamData] = useState<ExamRecord | null>(null)
+  const [hasPassword, setHasPassword] = useState(false)
+  const [questionCount, setQuestionCount] = useState(0)
+  const [windowStatus, setWindowStatus] = useState<WindowStatus>({ isOpen: true, status: 'normal' })
+
   const [rawQuestions, setRawQuestions] = useState<QuestionRecord[]>([])
   const [questions, setQuestions] = useState<PreparedQuestion[]>([])
   const [loading, setLoading] = useState(true)
+  const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState('')
 
   const [step, setStep] = useState<'start' | 'testing' | 'confirm' | 'result'>('start')
@@ -185,6 +197,7 @@ function ExamContent() {
   const [answers, setAnswers] = useState<Record<string, any>>({})
   const [score, setScore] = useState(0)
   const [scoreResult, setScoreResult] = useState<ScoreResult | null>(null)
+  const [reviewKey, setReviewKey] = useState<ReviewKeyMap | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isReviewing, setIsReviewing] = useState(false)
   const [restoredNotice, setRestoredNotice] = useState(false)
@@ -198,48 +211,47 @@ function ExamContent() {
   )
 
   useEffect(() => {
-    const fetchExam = async () => {
+    const fetchExamMeta = async () => {
       try {
-        const supabase = createClient()
-        const { data: exam, error: examError } = await supabase
-          .from('exams')
-          .select('id, title, config, exam_password, created_at')
-          .eq('id', examId)
-          .single()
-        if (examError || !exam) throw new Error('Không tìm thấy đề thi hoặc mã đề sai!')
+        const res = await fetch(`/api/exam/${encodeURIComponent(examId)}`)
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Không tìm thấy đề thi hoặc mã đề sai!')
 
-        const { data: qs, error: qsError } = await supabase
-          .from('questions')
-          .select('id, exam_id, part, type, content, options, correct_answer, dropzones')
-          .eq('exam_id', examId)
-          .order('part', { ascending: true })
-        if (qsError || !qs) throw new Error('Lỗi khi tải câu hỏi!')
-
-        const typedExam = exam as ExamRecord
-        const typedQs = qs as QuestionRecord[]
-
+        const typedExam = json.exam as ExamRecord
         setExamData(typedExam)
-        setRawQuestions(typedQs)
+        setHasPassword(Boolean(json.hasPassword))
+        setQuestionCount(Number(json.questionCount) || 0)
+        setWindowStatus(json.windowStatus || { isOpen: true, status: 'normal' })
+        setTimeLeft((typedExam.config?.timeLimit || 40) * 60)
 
-        // Kiểm tra bản nháp lưu trong sessionStorage (chống mất bài & giữ nguyên thứ tự khi F5)
-        let restored = false
+        // Nếu có bản nháp đang thi dở trong sessionStorage -> tự động khôi phục từ server (không lộ đáp án)
         try {
           const savedRaw = sessionStorage.getItem(draftStorageKey)
           if (savedRaw) {
             const draft: ExamDraft = JSON.parse(savedRaw)
             const remainingSec = Math.max(0, Math.ceil((draft.endTime - Date.now()) / 1000))
-            if (draft.studentName && draft.orderMap && remainingSec > 0) {
-              const rebuilt = rebuildFromOrderMap(typedQs, draft.orderMap)
-              if (rebuilt) {
-                setQuestions(rebuilt)
-                setStudentName(draft.studentName)
-                setAnswers(draft.answers || {})
-                setEndTime(draft.endTime)
-                setTimeLeft(remainingSec)
-                setStep('testing')
-                setRestoredNotice(true)
-                restored = true
-                setTimeout(() => setRestoredNotice(false), 5000)
+            if (draft.studentName && draft.orderMap && remainingSec > 0 && json.windowStatus?.isOpen) {
+              const startRes = await fetch(`/api/exam/${encodeURIComponent(examId)}/start`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: draft.passwordUsed || '' }),
+              })
+              if (startRes.ok) {
+                const startJson = await startRes.json()
+                const serverQs = (startJson.questions || []) as QuestionRecord[]
+                const rebuilt = rebuildFromOrderMap(serverQs, draft.orderMap)
+                if (rebuilt) {
+                  setRawQuestions(serverQs)
+                  setQuestions(rebuilt)
+                  setStudentName(draft.studentName)
+                  setInputPassword(draft.passwordUsed || '')
+                  setAnswers(draft.answers || {})
+                  setEndTime(draft.endTime)
+                  setTimeLeft(remainingSec)
+                  setStep('testing')
+                  setRestoredNotice(true)
+                  setTimeout(() => setRestoredNotice(false), 5000)
+                }
               }
             } else {
               sessionStorage.removeItem(draftStorageKey)
@@ -249,26 +261,22 @@ function ExamContent() {
           sessionStorage.removeItem(draftStorageKey)
         }
 
-        if (!restored) {
-          setQuestions(prepareExamQuestions(typedQs, typedExam.config))
-          setTimeLeft((typedExam.config?.timeLimit || 40) * 60)
-        }
-
         setLoading(false)
       } catch (err: any) {
         setError(err.message)
         setLoading(false)
       }
     }
-    if (examId) fetchExam()
+    if (examId) fetchExamMeta()
   }, [examId, draftStorageKey])
 
-  // Tự động lưu nháp mỗi khi học sinh chọn đáp án trong lúc đang thi
+  // Tự động lưu nháp gọn nhẹ mỗi khi học sinh chọn đáp án
   useEffect(() => {
     if (step !== 'testing' || !endTime || questions.length === 0 || !studentName) return
     try {
       const draft: ExamDraft = {
         studentName,
+        passwordUsed: inputPassword,
         answers,
         endTime,
         orderMap: extractOrderMap(questions),
@@ -277,26 +285,29 @@ function ExamContent() {
     } catch {
       // Bỏ qua nếu trình duyệt chặn sessionStorage
     }
-  }, [step, answers, endTime, questions, studentName, draftStorageKey])
+  }, [step, answers, endTime, questions, studentName, inputPassword, draftStorageKey])
 
   const handleCalculateAndSubmit = async () => {
     if (isSubmitting) return
     setIsSubmitting(true)
 
-    const result = calculateExamScore(rawQuestions, answers, examData?.config)
-    setScore(result.finalScore)
-    setScoreResult(result)
-
     try {
-      const supabase = createClient()
-      const { error: submitError } = await supabase.from('submissions').insert({
-        exam_id: examId,
-        student_name: studentName,
-        score: result.finalScore,
-        answers_log: answers,
+      const res = await fetch(`/api/exam/${encodeURIComponent(examId)}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentName: studentName.trim(),
+          answers,
+        }),
       })
 
-      if (submitError) throw submitError
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu bài làm!')
+
+      setScore(json.score)
+      setScoreResult(json.scoreResult || null)
+      setReviewKey(json.reviewKey || null)
+
       try {
         sessionStorage.removeItem(draftStorageKey)
       } catch {}
@@ -310,7 +321,6 @@ function ExamContent() {
     }
   }
 
-  // Luôn giữ ref trỏ tới hàm nộp bài mới nhất để đếm ngược hết giờ không bị stale closure
   useEffect(() => {
     submitFnRef.current = handleCalculateAndSubmit
   })
@@ -333,26 +343,49 @@ function ExamContent() {
     return () => clearInterval(timer)
   }, [step, endTime])
 
-  const handleStartExam = () => {
+  const handleStartExam = async () => {
     if (!studentName.trim()) {
       alert('Em vui lòng nhập tên trước khi thi nhé!')
       return
     }
-    if (examData?.exam_password && inputPassword.trim() !== examData.exam_password.trim()) {
-      alert('❌ Mật khẩu đề thi không chính xác! Vui lòng kiểm tra lại.')
+    if (hasPassword && !inputPassword.trim()) {
+      alert('Em vui lòng nhập mật khẩu đề thi trước khi bắt đầu nhé!')
       return
     }
 
-    const freshlyPrepared = prepareExamQuestions(rawQuestions, examData?.config)
-    const durationSec = (examData?.config?.timeLimit || 40) * 60
-    const targetEnd = Date.now() + durationSec * 1000
+    setIsStarting(true)
+    try {
+      const res = await fetch(`/api/exam/${encodeURIComponent(examId)}/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: inputPassword.trim() }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        alert(json.error || 'Không thể bắt đầu bài thi!')
+        return
+      }
 
-    hasAutoSubmittedRef.current = false
-    setQuestions(freshlyPrepared)
-    setAnswers({})
-    setEndTime(targetEnd)
-    setTimeLeft(durationSec)
-    setStep('testing')
+      const serverExam = json.exam as ExamRecord
+      const serverQs = (json.questions || []) as QuestionRecord[]
+      const freshlyPrepared = prepareExamQuestions(serverQs, serverExam.config)
+      const durationSec = (serverExam.config?.timeLimit || 40) * 60
+      const targetEnd = Date.now() + durationSec * 1000
+
+      hasAutoSubmittedRef.current = false
+      setExamData(serverExam)
+      setRawQuestions(serverQs)
+      setQuestions(freshlyPrepared)
+      setAnswers({})
+      setReviewKey(null)
+      setEndTime(targetEnd)
+      setTimeLeft(durationSec)
+      setStep('testing')
+    } catch (err: any) {
+      alert('Lỗi kết nối máy chủ: ' + (err.message || 'Vui lòng thử lại!'))
+    } finally {
+      setIsStarting(false)
+    }
   }
 
   const handleRetryExam = () => {
@@ -368,6 +401,7 @@ function ExamContent() {
     setAnswers({})
     setScore(0)
     setScoreResult(null)
+    setReviewKey(null)
     setIsReviewing(false)
     setEndTime(targetEnd)
     setTimeLeft(durationSec)
@@ -378,22 +412,6 @@ function ExamContent() {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0')
     const s = (seconds % 60).toString().padStart(2, '0')
     return `${m}:${s}`
-  }
-
-  const checkExamWindow = () => {
-    if (!examData?.config) return { isOpen: true, status: 'normal' }
-
-    const now = Date.now()
-    const openTime = examData.config.openTime ? new Date(examData.config.openTime).getTime() : null
-    const closeTime = examData.config.closeTime ? new Date(examData.config.closeTime).getTime() : null
-
-    if (openTime && now < openTime) {
-      return { isOpen: false, status: 'not_opened', timeStr: new Date(openTime).toLocaleString('vi-VN') }
-    }
-    if (closeTime && now > closeTime) {
-      return { isOpen: false, status: 'closed', timeStr: new Date(closeTime).toLocaleString('vi-VN') }
-    }
-    return { isOpen: true, status: 'normal' }
   }
 
   if (loading)
@@ -411,9 +429,8 @@ function ExamContent() {
     )
 
   if (step === 'start') {
-    const windowStatus = checkExamWindow()
-
     if (!windowStatus.isOpen) {
+      const timeStr = windowStatus.timeIso ? new Date(windowStatus.timeIso).toLocaleString('vi-VN') : ''
       return (
         <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 flex items-center justify-center p-4 font-sans">
           <div className="bg-white p-8 rounded-3xl shadow-xl text-center w-full max-w-md border border-slate-100">
@@ -425,8 +442,8 @@ function ExamContent() {
             </h1>
             <p className="text-sm text-slate-500 mb-6">
               {windowStatus.status === 'not_opened'
-                ? `Hệ thống chỉ mở đề thi cho học sinh vào lúc: ${windowStatus.timeStr}`
-                : `Thời gian làm bài đã kết thúc vào lúc: ${windowStatus.timeStr}`}
+                ? `Hệ thống chỉ mở đề thi cho học sinh vào lúc: ${timeStr}`
+                : `Thời gian làm bài đã kết thúc vào lúc: ${timeStr}`}
             </p>
             <div className="bg-slate-50 p-4 rounded-2xl text-xs font-bold text-slate-600">
               Mọi thắc mắc xin liên hệ Thầy Trần Văn Liệu • Lớp Học Thêm Thăng Tiến.
@@ -464,7 +481,7 @@ function ExamContent() {
               </div>
             </div>
 
-            {examData?.exam_password && (
+            {hasPassword && (
               <div>
                 <label className="block text-sm font-bold text-orange-900 mb-2 flex items-center">
                   <Lock className="w-4 h-4 mr-1 text-orange-600" /> Mật khẩu bảo vệ đề thi:
@@ -485,15 +502,22 @@ function ExamContent() {
               ⏱️ Thời gian: <strong className="text-slate-800">{examData?.config?.timeLimit || 40} phút</strong>
             </span>
             <span>
-              📝 Số câu: <strong className="text-slate-800">{rawQuestions.length}</strong>
+              📝 Số câu: <strong className="text-slate-800">{questionCount}</strong>
             </span>
           </div>
 
           <button
             onClick={handleStartExam}
-            className="w-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold py-4 rounded-2xl transition shadow-lg shadow-orange-200 active:scale-95 text-base"
+            disabled={isStarting}
+            className="w-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold py-4 rounded-2xl transition shadow-lg shadow-orange-200 active:scale-95 text-base flex items-center justify-center disabled:opacity-70"
           >
-            🚀 Bắt đầu làm bài ngay
+            {isStarting ? (
+              <>
+                <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang tải đề thi...
+              </>
+            ) : (
+              '🚀 Bắt đầu làm bài ngay'
+            )}
           </button>
         </div>
       </div>
@@ -673,7 +697,6 @@ function ExamContent() {
                   const dropItems = q.displayDropItems || buildDropItems(q)
                   const dragWords = q.displayDragWords || (Array.isArray(q.options) ? q.options : [])
 
-                  // Đếm số lần mỗi từ đã được thả để hỗ trợ cả trường hợp có 2 từ trùng chữ
                   const usedCounts: Record<string, number> = {}
                   dropItems.forEach(({ dz }) => {
                     const placed = answers[`${q.id}_${dz}`]
@@ -790,7 +813,7 @@ function ExamContent() {
   }
 
   if (step === 'result') {
-    if (isReviewing) {
+    if (isReviewing && reviewKey) {
       return (
         <div className="min-h-screen bg-slate-50 font-sans pb-24">
           <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-4 shadow-sm flex items-center justify-between">
@@ -810,6 +833,7 @@ function ExamContent() {
 
           <main className="p-4 md:p-6 max-w-2xl mx-auto space-y-6 mt-4">
             {questions.map((q, index) => {
+              const keyData = reviewKey[q.id]
               return (
                 <div key={q.id} className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200">
                   <div className="flex items-center justify-between mb-3">
@@ -830,7 +854,7 @@ function ExamContent() {
                       {((q.displayOptions || []) as ShuffledSingleOption[]).map((opt, displayIdx) => {
                         const studentAns = answers[q.id]
                         const isChosen = studentAns === opt.origIdx
-                        const isCorrectOpt = q.correct_answer === opt.origIdx
+                        const isCorrectOpt = keyData?.correct_answer === opt.origIdx
                         const label = ['A', 'B', 'C', 'D', 'E', 'F'][displayIdx] || String(displayIdx + 1)
 
                         let badgeStyle = 'bg-white border-slate-100 text-slate-700'
@@ -869,7 +893,7 @@ function ExamContent() {
                       {((q.displayOptions || []) as ShuffledTrueFalseOption[]).map((opt, displayIdx) => {
                         const ansKey = `${q.id}_${opt.origIdx}`
                         const studentChoice = answers[ansKey]
-                        const actualCorrect = opt.correct
+                        const actualCorrect = Boolean(keyData?.tfCorrects?.[opt.origIdx])
                         const subLabel = ['a', 'b', 'c', 'd', 'e', 'f'][displayIdx] || String(displayIdx + 1)
 
                         return (
@@ -901,7 +925,7 @@ function ExamContent() {
                       <p className="font-bold text-purple-800">Kết quả kéo thả từ khóa:</p>
                       {(q.displayDropItems || buildDropItems(q)).map(({ dz, lineText }, idx) => {
                         const studentWord = answers[`${q.id}_${dz}`] || '(Trống)'
-                        const correctWord = q.correct_answer?.[dz]
+                        const correctWord = keyData?.correct_answer?.[dz]
                         const isRight = studentWord === correctWord
 
                         return (
