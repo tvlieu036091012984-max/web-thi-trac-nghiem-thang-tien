@@ -7,6 +7,8 @@ import {
   verifyPassword,
 } from '@/utils/adminAuth'
 
+export const preferredRegion = 'sin1'
+
 export async function GET() {
   const session = await getAdminSession()
   if (!session) {

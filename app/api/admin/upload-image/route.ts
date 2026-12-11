@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerAdminClient } from '@/utils/supabase/server'
 import { getAdminSession } from '@/utils/adminAuth'
 
+export const preferredRegion = 'sin1'
+
 const BUCKET_NAME = 'exam-images'
 
 /**

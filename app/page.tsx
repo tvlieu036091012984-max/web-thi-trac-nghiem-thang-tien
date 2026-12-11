@@ -10,7 +10,6 @@ import {
   UserCheck,
   Shield,
   BookOpen,
-  Loader2,
   Calendar,
   Shuffle,
   Atom,
@@ -29,6 +28,7 @@ export default function Home() {
   const [exams, setExams] = useState<any[]>([])
   const [leaderboard, setLeaderboard] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [selectedExamId, setSelectedExamId] = useState<string>('')
 
   useEffect(() => {
@@ -36,8 +36,14 @@ export default function Home() {
   }, [])
 
   const fetchHomeData = async () => {
+    setLoading(true)
+    setLoadError('')
     try {
-      const res = await fetch('/api/home')
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 12000)
+      const res = await fetch('/api/home', { signal: controller.signal })
+      clearTimeout(timeoutId)
+
       if (!res.ok) throw new Error('Không thể tải dữ liệu trang chủ')
       const json = await res.json()
       const examData = json.exams || []
@@ -46,9 +52,10 @@ export default function Home() {
         setSelectedExamId(examData[0].id)
       }
       setLeaderboard(json.leaderboard || [])
-      setLoading(false)
-    } catch (err) {
+    } catch (err: any) {
       console.error('Lỗi tải trang chủ:', err)
+      setLoadError('Mạng đang hơi chậm, em bấm "Tải lại" nhé!')
+    } finally {
       setLoading(false)
     }
   }
@@ -69,16 +76,6 @@ export default function Home() {
     setSelectedExamId(id)
     fetchLeaderboard(id)
   }
-
-  if (loading)
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-sky-50 via-indigo-50 to-amber-50 bg-study-dots gap-3">
-        <div className="w-16 h-16 bg-white rounded-3xl shadow-lg flex items-center justify-center animate-float-slow">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
-        </div>
-        <p className="text-sm font-bold text-indigo-600">Đang chuẩn bị phòng học...</p>
-      </div>
-    )
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50/60 to-amber-50/70 bg-study-dots flex flex-col justify-between relative overflow-hidden">
@@ -180,7 +177,39 @@ export default function Home() {
               </h2>
             </div>
 
-            {exams.map((exam, idx) => {
+            {loading && (
+              <div className="space-y-4">
+                {[1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="bg-white/90 p-6 rounded-3xl border-2 border-white shadow-sm animate-pulse flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-4 flex-1">
+                      <div className="w-12 h-12 rounded-2xl bg-indigo-100" />
+                      <div className="space-y-2.5 flex-1">
+                        <div className="h-3.5 w-40 bg-sky-100 rounded-full" />
+                        <div className="h-4 w-3/4 bg-slate-200 rounded-full" />
+                      </div>
+                    </div>
+                    <div className="h-11 w-32 bg-amber-100 rounded-2xl shrink-0" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!loading && loadError && (
+              <div className="text-center py-10 bg-white/90 rounded-3xl border-2 border-amber-200 space-y-3">
+                <p className="text-sm font-extrabold text-amber-800">{loadError}</p>
+                <button
+                  onClick={fetchHomeData}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black px-5 py-2.5 rounded-xl transition"
+                >
+                  🔄 Tải lại ngay
+                </button>
+              </div>
+            )}
+
+            {!loading && !loadError && exams.map((exam, idx) => {
               const accent = CARD_ACCENTS[idx % CARD_ACCENTS.length]
               const isShuffled = Boolean(
                 exam.config?.shuffleQuestions || exam.config?.shuffleOptions || exam.config?.shuffle
@@ -227,7 +256,7 @@ export default function Home() {
               )
             })}
 
-            {exams.length === 0 && (
+            {!loading && !loadError && exams.length === 0 && (
               <div className="text-center py-16 bg-white/85 backdrop-blur-md rounded-3xl border-2 border-dashed border-indigo-200 text-slate-500 font-bold">
                 🌸 Chưa có đề thi nào được xuất bản. Thầy hãy tạo và đăng đề từ trang quản trị nhé!
               </div>
@@ -268,7 +297,15 @@ export default function Home() {
             )}
 
             <div className="space-y-2.5">
-              {leaderboard.map((item, index) => {
+              {loading && (
+                <div className="space-y-2.5 animate-pulse">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="h-12 bg-slate-100 rounded-2xl" />
+                  ))}
+                </div>
+              )}
+
+              {!loading && leaderboard.map((item, index) => {
                 const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : null
                 const rowStyle =
                   index === 0
@@ -303,7 +340,7 @@ export default function Home() {
                 )
               })}
 
-              {leaderboard.length === 0 && (
+              {!loading && leaderboard.length === 0 && (
                 <div className="text-center py-10 text-slate-400 text-xs font-bold bg-slate-50/70 rounded-2xl border border-dashed border-slate-200">
                   🌸 Chưa có học sinh nộp bài cho đề này. Hãy là người đầu tiên ghi tên lên bảng vàng nhé!
                 </div>

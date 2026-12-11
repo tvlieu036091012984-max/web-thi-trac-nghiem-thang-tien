@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerAdminClient } from '@/utils/supabase/server'
 
+export const preferredRegion = 'sin1'
+
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }

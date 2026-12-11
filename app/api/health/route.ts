@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createServerAdminClient } from '@/utils/supabase/server'
 
+export const preferredRegion = 'sin1'
+
 /**
  * Endpoint gọn nhẹ dùng cho GitHub Actions định kỳ 3 ngày/lần
  * giúp giữ dự án Supabase Free luôn hoạt động (không bị Auto-Pause sau 7 ngày).

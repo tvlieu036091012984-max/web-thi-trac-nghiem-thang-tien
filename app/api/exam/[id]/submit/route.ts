@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerAdminClient } from '@/utils/supabase/server'
 import { calculateExamScore, QuestionRecord } from '@/utils/examUtils'
 
+export const preferredRegion = 'sin1'
+
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
