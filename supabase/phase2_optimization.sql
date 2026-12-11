@@ -7,6 +7,10 @@
 -- PHẦN 1: TẠO INDEX TĂNG TỐC & TẠO BUCKET LƯU ẢNH WEBP (CHẠY NGAY ĐƯỢC LUÔN)
 -- ----------------------------------------------------------------------------
 
+-- 1.0. Bổ sung cột thời gian nộp bài cho bảng submissions (nếu chưa có)
+ALTER TABLE public.submissions
+  ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+
 -- 1.1. Index giúp tải câu hỏi theo mã đề cực nhanh
 CREATE INDEX IF NOT EXISTS idx_questions_exam_id
   ON public.questions (exam_id, part);

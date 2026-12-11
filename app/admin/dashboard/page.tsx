@@ -314,34 +314,40 @@ export default function AdminDashboard() {
     ).toFixed(2)
   )
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-sky-50 to-orange-50 flex flex-col justify-between font-sans relative overflow-hidden">
-      <div className="absolute top-0 left-1/4 w-96 h-96 bg-blue-200/40 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute top-1/3 right-10 w-96 h-96 bg-purple-200/30 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-10 left-10 w-80 h-80 bg-orange-200/30 rounded-full blur-3xl pointer-events-none"></div>
+  const avgScore =
+    submissions.length > 0
+      ? (submissions.reduce((sum, s) => sum + (Number(s.score) || 0), 0) / submissions.length).toFixed(2)
+      : '---'
 
-      <div className="p-6 md:p-10 max-w-6xl mx-auto w-full relative z-10">
-        {/* THANH HEADER */}
-        <div className="bg-white/85 backdrop-blur-xl p-6 md:p-8 rounded-3xl shadow-xl shadow-indigo-100/50 border border-white/80 mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-          <div className="flex items-center space-x-4">
-            <div className="w-14 h-14 bg-gradient-to-tr from-blue-600 to-indigo-600 rounded-2xl flex items-center justify-center shadow-md shadow-blue-200">
-              <GraduationCap className="text-white w-8 h-8" />
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50/70 to-amber-50/70 bg-study-dots flex flex-col justify-between relative overflow-hidden">
+      <div className="absolute -top-20 left-1/4 w-96 h-96 bg-sky-200/40 rounded-full blur-3xl pointer-events-none"></div>
+      <div className="absolute top-1/3 right-10 w-96 h-96 bg-violet-200/30 rounded-full blur-3xl pointer-events-none"></div>
+      <div className="absolute bottom-10 left-10 w-80 h-80 bg-amber-200/30 rounded-full blur-3xl pointer-events-none"></div>
+
+      <div className="p-4 sm:p-6 md:p-8 max-w-6xl mx-auto w-full relative z-10">
+        {/* THANH HEADER GỌN GÀNG 1 HÀNG */}
+        <div className="bg-white/95 backdrop-blur-xl p-5 md:p-6 rounded-[2rem] shadow-lg shadow-indigo-100/50 border-2 border-white mb-6 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="flex items-center space-x-3.5 shrink-0">
+            <div className="w-13 h-13 bg-gradient-to-tr from-sky-500 to-indigo-600 rounded-2xl flex items-center justify-center shadow-md shadow-indigo-200">
+              <GraduationCap className="text-white w-7 h-7" />
             </div>
             <div>
-              <h1 className="text-2xl font-black text-slate-800 tracking-tight flex items-center">
-                LỚP HỌC THĂNG TIẾN <Sparkles className="w-5 h-5 ml-2 text-amber-500 animate-pulse" />
+              <h1 className="text-xl md:text-2xl font-black text-slate-800 tracking-tight flex items-center gap-1.5 whitespace-nowrap">
+                <span>LỚP HỌC THĂNG TIẾN</span>
+                <Sparkles className="w-5 h-5 text-amber-500 animate-pulse flex-shrink-0" />
               </h1>
-              <p className="text-indigo-600 font-bold text-sm mt-0.5 flex items-center">
-                <ShieldCheck className="w-4 h-4 mr-1.5 text-blue-500" />{' '}
+              <p className="text-indigo-600 font-extrabold text-xs mt-0.5 flex items-center">
+                <ShieldCheck className="w-4 h-4 mr-1 text-sky-500" />
                 {userRole === 'ADMIN' ? 'Quản trị viên: ADMIN Tối Cao' : `Giáo viên: ${teacherUsername}`}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/admin/upload"
-              className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-md shadow-blue-200 transition flex items-center space-x-1.5 active:scale-95"
+              className="bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white text-xs font-black px-4 py-2.5 rounded-2xl border-b-4 border-indigo-700 active:border-b-0 active:translate-y-0.5 shadow-md shadow-indigo-200/70 transition flex items-center gap-1.5"
             >
               <Upload className="w-4 h-4" /> <span>Tải Đề Lên</span>
             </Link>
@@ -349,25 +355,25 @@ export default function AdminDashboard() {
             {userRole === 'ADMIN' && (
               <Link
                 href="/admin/teachers"
-                className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-md shadow-indigo-200 transition flex items-center space-x-1.5 active:scale-95"
+                className="bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white text-xs font-black px-4 py-2.5 rounded-2xl border-b-4 border-purple-700 active:border-b-0 active:translate-y-0.5 shadow-md shadow-purple-200/70 transition flex items-center gap-1.5"
               >
-                <ShieldPlus className="w-4 h-4" /> <span>Quản Lý Giáo Viên</span>
+                <ShieldPlus className="w-4 h-4" /> <span>Giáo Viên</span>
               </Link>
             )}
 
             <Link
               href="/"
-              className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold px-4 py-3 rounded-2xl shadow-sm transition flex items-center space-x-1.5 active:scale-95"
+              className="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-extrabold px-3.5 py-2.5 rounded-2xl transition flex items-center gap-1.5"
             >
-              <Home className="w-4 h-4 text-slate-500" /> <span>Trang Chủ</span>
+              <Home className="w-4 h-4" /> <span>Trang Chủ</span>
             </Link>
 
             {userRole === 'ADMIN' && (
               <button
                 onClick={handleResetNewSchoolYear}
-                className="bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-md shadow-rose-200 transition flex items-center space-x-1.5 active:scale-95"
+                className="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-extrabold px-3.5 py-2.5 rounded-2xl transition flex items-center gap-1.5"
               >
-                <RefreshCw className="w-4 h-4 mr-1" /> <span>Reset Năm Học</span>
+                <RefreshCw className="w-3.5 h-3.5" /> <span>Reset Năm Học</span>
               </button>
             )}
 
@@ -379,29 +385,69 @@ export default function AdminDashboard() {
                 localStorage.removeItem('teacher_username')
                 router.push('/admin/login')
               }}
-              className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-md transition active:scale-95"
+              className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold px-3.5 py-2.5 rounded-2xl transition active:scale-95"
             >
               🚪 Đăng Xuất
             </button>
+          </div>
+        </div>
 
-            <div className="flex bg-slate-200/70 p-1.5 rounded-2xl ml-2">
-              <button
-                onClick={() => setActiveTab('exams')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                  activeTab === 'exams' ? 'bg-white text-indigo-600 shadow-md' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Danh Sách Đề ({exams.length})
-              </button>
-              <button
-                onClick={() => setActiveTab('submissions')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                  activeTab === 'submissions' ? 'bg-white text-indigo-600 shadow-md' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Kết Quả ({submissions.length})
-              </button>
+        {/* 3 THẺ THỐNG KÊ NHANH + CHUYỂN TAB */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div className="bg-white/95 rounded-3xl p-4 border-2 border-white shadow-sm flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center text-xl">
+              📚
             </div>
+            <div>
+              <div className="text-xs font-bold text-slate-400">Tổng số đề thi</div>
+              <div className="text-2xl font-black text-slate-800 leading-tight">{exams.length} đề</div>
+            </div>
+          </div>
+          <div className="bg-white/95 rounded-3xl p-4 border-2 border-white shadow-sm flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl">
+              📝
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-400">Tổng lượt nộp bài</div>
+              <div className="text-2xl font-black text-slate-800 leading-tight">{submissions.length} lượt</div>
+            </div>
+          </div>
+          <div className="bg-white/95 rounded-3xl p-4 border-2 border-white shadow-sm flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl">
+              🌟
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-400">Điểm trung bình</div>
+              <div className="text-2xl font-black text-slate-800 leading-tight">
+                {avgScore}
+                {avgScore !== '---' && <span className="text-sm font-bold text-slate-400"> /10</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between mb-5">
+          <div className="inline-flex bg-white/90 p-1.5 rounded-2xl border-2 border-indigo-100 shadow-xs">
+            <button
+              onClick={() => setActiveTab('exams')}
+              className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all ${
+                activeTab === 'exams'
+                  ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-indigo-700'
+              }`}
+            >
+              📚 Danh Sách Đề ({exams.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('submissions')}
+              className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all ${
+                activeTab === 'submissions'
+                  ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-indigo-700'
+              }`}
+            >
+              📊 Bảng Điểm ({submissions.length})
+            </button>
           </div>
         </div>
 

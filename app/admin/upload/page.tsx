@@ -26,6 +26,7 @@ export default function UploadExam() {
   const [part2Score, setPart2Score] = useState(3)
   const [part3Score, setPart3Score] = useState(2)
   const [part2Partial, setPart2Partial] = useState(false)
+  const [showRawJson, setShowRawJson] = useState(false)
   const router = useRouter()
 
   useEffect(() => {
@@ -311,8 +312,8 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     }
   }
 return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 p-6 md:p-10 font-sans flex flex-col justify-between">
-      <div className="max-w-4xl mx-auto w-full bg-white/90 backdrop-blur-md p-8 md:p-10 rounded-3xl shadow-xl border border-white">
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50/70 to-amber-50/70 bg-study-dots p-4 sm:p-6 md:p-10 flex flex-col justify-between">
+      <div className="max-w-4xl mx-auto w-full bg-white/95 backdrop-blur-md p-6 md:p-10 rounded-[2rem] shadow-xl shadow-indigo-100/50 border-2 border-white">
         
         {/* THANH ĐIỀU HƯỚNG LIÊN KẾT CHO ADMIN / GIAOVIEN */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8 pb-6 border-b border-slate-100">
@@ -600,22 +601,85 @@ return (
         {saveSuccess && <div className="text-green-700 font-bold mb-6 flex items-center bg-green-50 p-4 rounded-2xl border border-green-200"><CheckCircle2 className="w-6 h-6 mr-3 flex-shrink-0 text-green-500"/> {saveSuccess}</div>}
 
         {parsedData.length > 0 && (
-          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 bg-emerald-50 p-5 rounded-2xl border border-emerald-200">
-               <div className="text-emerald-800 font-bold flex items-center mb-3 sm:mb-0">
-                 <span className="p-2 bg-emerald-200 text-emerald-800 rounded-xl mr-3">✨</span> 
-                 Đã bóc tách thành công {parsedData.length} câu hỏi chuẩn xác!
-               </div>
-               
-               <button 
-                 onClick={handleSaveToDatabase}
-                 disabled={isSaving}
-                 className="w-full sm:w-auto bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold py-3 px-7 rounded-xl transition shadow-lg shadow-orange-200 flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed active:scale-95"
-               >
-                 {isSaving ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang lưu...</> : <><Save className="w-5 h-5 mr-2" /> Lưu ngay vào hệ thống</>}
-               </button>
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between bg-emerald-50 p-5 rounded-3xl border-2 border-emerald-200 gap-4">
+              <div>
+                <div className="text-emerald-900 font-black flex items-center text-base">
+                  <span className="p-2 bg-emerald-200 text-emerald-800 rounded-xl mr-3">✨</span>
+                  Đã bóc tách thành công {parsedData.length} câu hỏi chuẩn xác!
+                </div>
+                <div className="flex flex-wrap gap-2 mt-2.5 ml-11 text-xs font-extrabold">
+                  <span className="bg-sky-100 text-sky-700 px-3 py-1 rounded-full">
+                    📘 Phần I: {parsedData.filter((q) => q.type === 'single').length} câu
+                  </span>
+                  <span className="bg-orange-100 text-orange-700 px-3 py-1 rounded-full">
+                    📙 Phần II: {parsedData.filter((q) => q.type === 'true_false').length} câu
+                  </span>
+                  <span className="bg-purple-100 text-purple-700 px-3 py-1 rounded-full">
+                    🧩 Phần III: {parsedData.filter((q) => q.type === 'drag_drop').length} câu
+                  </span>
+                </div>
+              </div>
+
+              <button
+                onClick={handleSaveToDatabase}
+                disabled={isSaving}
+                className="w-full sm:w-auto bg-gradient-to-r from-orange-400 to-amber-500 hover:from-orange-500 hover:to-amber-600 text-white font-black py-3.5 px-7 rounded-2xl border-b-4 border-orange-600 active:border-b-0 active:translate-y-0.5 transition shadow-lg shadow-orange-200 flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed flex-shrink-0"
+              >
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang lưu...
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-5 h-5 mr-2" /> Lưu ngay vào hệ thống
+                  </>
+                )}
+              </button>
             </div>
-            <pre className="bg-slate-900 text-emerald-400 p-5 rounded-2xl text-[11px] overflow-auto max-h-96 whitespace-pre-wrap leading-relaxed shadow-inner">{JSON.stringify(parsedData, null, 2)}</pre>
+
+            <div className="bg-slate-50/90 rounded-2xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-black text-slate-600 uppercase">
+                  👀 Xem nhanh danh sách câu hỏi đã đọc
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowRawJson((v) => !v)}
+                  className="text-xs font-extrabold text-indigo-600 hover:text-indigo-800 bg-white px-3 py-1 rounded-xl border border-indigo-200 transition"
+                >
+                  {showRawJson ? 'Ẩn mã JSON' : 'Xem mã JSON kỹ thuật'}
+                </button>
+              </div>
+
+              {showRawJson ? (
+                <pre className="bg-slate-900 text-emerald-400 p-4 rounded-2xl text-[11px] overflow-auto max-h-96 whitespace-pre-wrap leading-relaxed shadow-inner">
+                  {JSON.stringify(parsedData, null, 2)}
+                </pre>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {parsedData.map((q, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-white p-3 rounded-xl border border-slate-100 flex items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className="text-slate-700 font-semibold line-clamp-2"
+                          dangerouslySetInnerHTML={{ __html: q.content }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 shrink-0">
+                        {q.type === 'single' ? 'Phần I' : q.type === 'true_false' ? 'Phần II' : 'Phần III'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

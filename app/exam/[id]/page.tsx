@@ -2,7 +2,23 @@
 
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useParams } from 'next/navigation'
-import { Clock, AlertTriangle, Send, Loader2, User, Sparkles, BookOpen, Award, Lock, RotateCcw } from 'lucide-react'
+import Link from 'next/link'
+import {
+  Clock,
+  AlertTriangle,
+  Send,
+  Loader2,
+  User,
+  Sparkles,
+  BookOpen,
+  Award,
+  Lock,
+  RotateCcw,
+  CheckCircle2,
+  LayoutGrid,
+  Home,
+  X,
+} from 'lucide-react'
 import { DndContext, useDraggable, useDroppable, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
 import {
   ExamRecord,
@@ -40,6 +56,21 @@ interface WindowStatus {
 }
 
 type ReviewKeyMap = Record<string, { correct_answer?: any; tfCorrects?: boolean[] }>
+
+function isSingleQuestionDone(q: QuestionRecord, answers: Record<string, any>): boolean {
+  if (q.type === 'single') {
+    return answers[q.id] !== undefined && answers[q.id] !== null
+  }
+  if (q.type === 'true_false') {
+    const opts = Array.isArray(q.options) ? q.options : []
+    return (
+      opts.length > 0 &&
+      opts.every((_: any, idx: number) => answers[`${q.id}_${idx}`] === true || answers[`${q.id}_${idx}`] === false)
+    )
+  }
+  const dropzones = Array.isArray(q.dropzones) ? q.dropzones : []
+  return dropzones.length > 0 && dropzones.every((dz) => Boolean(answers[`${q.id}_${dz}`]))
+}
 
 function extractOrderMap(prepared: PreparedQuestion[]): ExamOrderMap {
   const questionIds = prepared.map((q) => q.id)
@@ -104,7 +135,7 @@ function rebuildFromOrderMap(rawQuestions: QuestionRecord[], orderMap: ExamOrder
   return rebuilt
 }
 
-// --- COMPONENT HỖ TRỢ KÉO THẢ (ĐỊNH DANH RIÊNG BIỆT THEO TỪNG CÂU HỎI) ---
+// --- COMPONENT HỖ TRỢ KÉO THẢ ---
 const DraggableWord = ({ id, text, questionId }: { id: string; text: string; questionId: string }) => {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id,
@@ -117,10 +148,10 @@ const DraggableWord = ({ id, text, questionId }: { id: string; text: string; que
       {...listeners}
       {...attributes}
       style={style}
-      className={`px-4 py-2.5 text-sm font-bold rounded-2xl shadow-sm border-2 active:scale-105 transition-transform touch-none ${
+      className={`px-4 py-2.5 text-sm font-extrabold rounded-2xl shadow-sm border-2 border-b-4 active:translate-y-0.5 transition-all touch-none ${
         isDragging
-          ? 'bg-orange-500 text-white border-orange-400 z-50 shadow-xl'
-          : 'bg-white border-purple-200 text-purple-700 hover:bg-purple-50'
+          ? 'bg-orange-500 text-white border-orange-600 z-50 shadow-xl scale-105'
+          : 'bg-white border-purple-200 border-b-purple-300 text-purple-700 hover:bg-purple-50'
       }`}
     >
       {text}
@@ -160,12 +191,12 @@ const DroppableZone = ({
         touchAction: 'none',
         textAlign: 'center',
       }}
-      className={`my-1 mx-1.5 px-3 py-1.5 border-2 border-dashed rounded-xl text-sm font-bold transition-all align-middle ${
+      className={`my-1 mx-1.5 px-3.5 py-2 border-2 border-dashed rounded-2xl text-sm font-extrabold transition-all align-middle ${
         isOver
           ? 'bg-purple-200 border-purple-500 scale-105 shadow-md'
           : filledWord
-            ? 'bg-purple-600 text-white border-purple-600 shadow-sm cursor-pointer hover:bg-purple-700'
-            : 'bg-slate-50 border-slate-300 text-slate-400'
+            ? 'bg-gradient-to-r from-violet-500 to-purple-600 text-white border-purple-600 shadow-sm cursor-pointer hover:opacity-90'
+            : 'bg-white border-purple-200 text-slate-400'
       }`}
     >
       {filledWord || '🎯 Thả từ vào đây'}
@@ -201,6 +232,7 @@ function ExamContent() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isReviewing, setIsReviewing] = useState(false)
   const [restoredNotice, setRestoredNotice] = useState(false)
+  const [showMobileNav, setShowMobileNav] = useState(false)
 
   const hasAutoSubmittedRef = useRef(false)
   const submitFnRef = useRef<() => Promise<void>>(async () => {})
@@ -224,7 +256,6 @@ function ExamContent() {
         setWindowStatus(json.windowStatus || { isOpen: true, status: 'normal' })
         setTimeLeft((typedExam.config?.timeLimit || 40) * 60)
 
-        // Nếu có bản nháp đang thi dở trong sessionStorage -> tự động khôi phục từ server (không lộ đáp án)
         try {
           const savedRaw = sessionStorage.getItem(draftStorageKey)
           if (savedRaw) {
@@ -270,7 +301,6 @@ function ExamContent() {
     if (examId) fetchExamMeta()
   }, [examId, draftStorageKey])
 
-  // Tự động lưu nháp gọn nhẹ mỗi khi học sinh chọn đáp án
   useEffect(() => {
     if (step !== 'testing' || !endTime || questions.length === 0 || !studentName) return
     try {
@@ -282,9 +312,7 @@ function ExamContent() {
         orderMap: extractOrderMap(questions),
       }
       sessionStorage.setItem(draftStorageKey, JSON.stringify(draft))
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn sessionStorage
-    }
+    } catch {}
   }, [step, answers, endTime, questions, studentName, inputPassword, draftStorageKey])
 
   const handleCalculateAndSubmit = async () => {
@@ -325,7 +353,6 @@ function ExamContent() {
     submitFnRef.current = handleCalculateAndSubmit
   })
 
-  // Bộ đếm ngược chuẩn theo mốc thời gian thực (tự động nộp bài chính xác khi về 0)
   useEffect(() => {
     if (step !== 'testing' || !endTime) return
 
@@ -343,7 +370,8 @@ function ExamContent() {
     return () => clearInterval(timer)
   }, [step, endTime])
 
-  const handleStartExam = async () => {
+  const handleStartExam = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
     if (!studentName.trim()) {
       alert('Em vui lòng nhập tên trước khi thi nhé!')
       return
@@ -408,6 +436,14 @@ function ExamContent() {
     setStep('testing')
   }
 
+  const scrollToQuestion = (qId: string) => {
+    const el = document.getElementById(`question-${qId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      setShowMobileNav(false)
+    }
+  }
+
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0')
     const s = (seconds % 60).toString().padStart(2, '0')
@@ -416,15 +452,27 @@ function ExamContent() {
 
   if (loading)
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-50">
-        <Loader2 className="w-10 h-10 animate-spin text-blue-600" />
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-sky-50 via-indigo-50 to-amber-50 bg-study-dots gap-3">
+        <div className="w-16 h-16 bg-white rounded-3xl shadow-lg flex items-center justify-center animate-float-slow">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
+        </div>
+        <p className="text-sm font-bold text-indigo-600">Đang mở đề thi...</p>
       </div>
     )
 
   if (error)
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100">
-        <div className="bg-white p-8 rounded-2xl text-red-500 font-bold shadow-md">{error}</div>
+      <div className="min-h-screen flex items-center justify-center bg-sky-50 bg-study-dots p-4">
+        <div className="bg-white p-8 rounded-3xl text-center shadow-xl border-2 border-rose-100 max-w-md w-full">
+          <div className="text-4xl mb-3">😢</div>
+          <p className="text-rose-600 font-black mb-5">{error}</p>
+          <Link
+            href="/"
+            className="inline-flex items-center bg-indigo-600 text-white font-bold text-sm px-5 py-3 rounded-2xl hover:bg-indigo-700 transition"
+          >
+            <Home className="w-4 h-4 mr-1.5" /> Quay về trang chủ
+          </Link>
+        </div>
       </div>
     )
 
@@ -432,93 +480,124 @@ function ExamContent() {
     if (!windowStatus.isOpen) {
       const timeStr = windowStatus.timeIso ? new Date(windowStatus.timeIso).toLocaleString('vi-VN') : ''
       return (
-        <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 flex items-center justify-center p-4 font-sans">
-          <div className="bg-white p-8 rounded-3xl shadow-xl text-center w-full max-w-md border border-slate-100">
-            <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl">
+        <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50 to-amber-50 bg-study-dots flex items-center justify-center p-4">
+          <div className="bg-white p-8 rounded-[2rem] shadow-xl text-center w-full max-w-md border-2 border-amber-100">
+            <div className="w-20 h-20 bg-amber-100 text-amber-600 rounded-3xl flex items-center justify-center mx-auto mb-4 text-4xl shadow-inner">
               {windowStatus.status === 'not_opened' ? '⏳' : '🔒'}
             </div>
             <h1 className="text-xl font-black text-slate-800 mb-2">
               {windowStatus.status === 'not_opened' ? 'Đề thi chưa đến giờ mở!' : 'Đề thi đã đóng!'}
             </h1>
-            <p className="text-sm text-slate-500 mb-6">
+            <p className="text-sm text-slate-500 font-semibold mb-6">
               {windowStatus.status === 'not_opened'
-                ? `Hệ thống chỉ mở đề thi cho học sinh vào lúc: ${timeStr}`
+                ? `Hệ thống sẽ mở đề thi vào lúc: ${timeStr}`
                 : `Thời gian làm bài đã kết thúc vào lúc: ${timeStr}`}
             </p>
-            <div className="bg-slate-50 p-4 rounded-2xl text-xs font-bold text-slate-600">
+            <div className="bg-sky-50 p-4 rounded-2xl text-xs font-bold text-sky-800 mb-5 border border-sky-100">
               Mọi thắc mắc xin liên hệ Thầy Trần Văn Liệu • Lớp Học Thêm Thăng Tiến.
             </div>
+            <Link
+              href="/"
+              className="inline-flex items-center justify-center w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold py-3 rounded-2xl text-sm transition"
+            >
+              <Home className="w-4 h-4 mr-1.5" /> Quay về trang chủ
+            </Link>
           </div>
         </div>
       )
     }
 
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 flex items-center justify-center p-4 font-sans">
-        <div className="bg-white/95 backdrop-blur-md p-8 md:p-10 rounded-3xl shadow-2xl w-full max-w-lg border border-white">
-          <div className="flex justify-center mb-4">
-            <div className="p-4 bg-orange-100 text-orange-600 rounded-2xl shadow-inner">
-              <BookOpen size={40} />
+      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50/80 to-amber-50/80 bg-study-dots flex items-center justify-center p-4">
+        <div className="bg-white/95 backdrop-blur-md p-6 md:p-8 rounded-[2rem] shadow-2xl shadow-indigo-100/70 w-full max-w-lg border-2 border-white">
+          <div className="flex items-center justify-between mb-4">
+            <Link
+              href="/"
+              className="text-xs font-extrabold text-slate-500 hover:text-indigo-600 bg-slate-100 hover:bg-indigo-50 px-3 py-1.5 rounded-xl transition inline-flex items-center"
+            >
+              ← Trang chủ
+            </Link>
+            <span className="text-[11px] font-extrabold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100 inline-flex items-center">
+              <Sparkles className="w-3.5 h-3.5 mr-1 text-amber-500" /> Lớp Học Thăng Tiến
+            </span>
+          </div>
+
+          <div className="flex justify-center mb-3">
+            <div className="w-16 h-16 bg-gradient-to-tr from-amber-100 to-orange-100 text-orange-500 rounded-3xl flex items-center justify-center shadow-inner animate-float-slow">
+              <BookOpen size={34} />
             </div>
           </div>
-          <h1 className="text-xl font-black text-center text-slate-800 mb-2">{examData?.title}</h1>
-          <p className="text-xs text-center text-blue-600 font-bold mb-8 flex items-center justify-center">
-            <Sparkles className="w-4 h-4 mr-1 text-orange-500" /> LỚP HỌC THĂNG TIẾN • Thầy Trần Văn Liệu
+
+          <h1 className="text-lg md:text-xl font-black text-center text-slate-800 mb-1 leading-snug">
+            {examData?.title}
+          </h1>
+          <p className="text-xs text-center text-sky-600 font-extrabold mb-5">
+            Giáo viên: Thầy Trần Văn Liệu • Chúc em làm bài thật tốt! 🌟
           </p>
 
-          <div className="bg-blue-50/70 border border-blue-100 p-6 rounded-2xl mb-6 space-y-4">
-            <div>
-              <label className="block text-sm font-bold text-blue-900 mb-2">Họ và tên học sinh của thầy:</label>
-              <div className="relative">
-                <User className="absolute left-3.5 top-3.5 text-blue-400 w-5 h-5" />
-                <input
-                  type="text"
-                  placeholder="Nhập tên đầy đủ của em..."
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  className="w-full pl-11 p-3.5 rounded-xl border-2 border-blue-200 focus:border-blue-500 focus:ring-4 focus:ring-blue-100 outline-none font-semibold text-slate-800 bg-white"
-                />
+          <form onSubmit={handleStartExam} autoComplete="off">
+            <div className="bg-sky-50/70 border-2 border-sky-100 p-5 rounded-3xl mb-5 space-y-4">
+              <div>
+                <label className="block text-xs font-extrabold text-sky-900 mb-1.5">
+                  Họ và tên học sinh của thầy:
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3.5 top-3.5 text-sky-400 w-5 h-5" />
+                  <input
+                    type="text"
+                    name="exam_student_fullname"
+                    autoComplete="off"
+                    placeholder="Nhập họ tên đầy đủ của em..."
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="w-full pl-11 p-3.5 rounded-2xl border-2 border-sky-200 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 outline-none font-bold text-slate-800 bg-white text-sm"
+                  />
+                </div>
+              </div>
+
+              {hasPassword && (
+                <div>
+                  <label className="block text-xs font-extrabold text-orange-900 mb-1.5 flex items-center">
+                    <Lock className="w-3.5 h-3.5 mr-1 text-orange-500" /> Mật khẩu bảo vệ đề thi:
+                  </label>
+                  <input
+                    type="password"
+                    name="exam_access_code"
+                    autoComplete="new-password"
+                    placeholder="Nhập mật khẩu do Thầy cô cung cấp..."
+                    value={inputPassword}
+                    onChange={(e) => setInputPassword(e.target.value)}
+                    className="w-full p-3.5 rounded-2xl border-2 border-orange-200 focus:border-orange-400 focus:ring-4 focus:ring-orange-100 outline-none font-black text-slate-800 bg-white text-center tracking-widest text-sm"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 mb-5">
+              <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3 text-center">
+                <div className="text-[11px] font-bold text-indigo-500">⏱️ Thời gian</div>
+                <div className="text-base font-black text-slate-800">{examData?.config?.timeLimit || 40} phút</div>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-3 text-center">
+                <div className="text-[11px] font-bold text-emerald-600">📝 Tổng số câu</div>
+                <div className="text-base font-black text-slate-800">{questionCount} câu</div>
               </div>
             </div>
 
-            {hasPassword && (
-              <div>
-                <label className="block text-sm font-bold text-orange-900 mb-2 flex items-center">
-                  <Lock className="w-4 h-4 mr-1 text-orange-600" /> Mật khẩu bảo vệ đề thi:
-                </label>
-                <input
-                  type="password"
-                  placeholder="Nhập mật khẩu do Thầy cô cung cấp..."
-                  value={inputPassword}
-                  onChange={(e) => setInputPassword(e.target.value)}
-                  className="w-full p-3.5 rounded-xl border-2 border-orange-200 focus:border-orange-500 focus:ring-4 focus:ring-orange-100 outline-none font-bold text-slate-800 bg-white text-center tracking-widest text-base"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-between text-sm text-slate-600 border-t border-slate-100 pt-4 mb-8 px-2 font-medium">
-            <span>
-              ⏱️ Thời gian: <strong className="text-slate-800">{examData?.config?.timeLimit || 40} phút</strong>
-            </span>
-            <span>
-              📝 Số câu: <strong className="text-slate-800">{questionCount}</strong>
-            </span>
-          </div>
-
-          <button
-            onClick={handleStartExam}
-            disabled={isStarting}
-            className="w-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white font-bold py-4 rounded-2xl transition shadow-lg shadow-orange-200 active:scale-95 text-base flex items-center justify-center disabled:opacity-70"
-          >
-            {isStarting ? (
-              <>
-                <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang tải đề thi...
-              </>
-            ) : (
-              '🚀 Bắt đầu làm bài ngay'
-            )}
-          </button>
+            <button
+              type="submit"
+              disabled={isStarting}
+              className="w-full bg-gradient-to-r from-orange-400 to-amber-500 hover:from-orange-500 hover:to-amber-600 text-white font-black py-4 rounded-2xl border-b-4 border-orange-600 active:border-b-0 active:translate-y-1 transition-all shadow-lg shadow-orange-200/80 text-base flex items-center justify-center disabled:opacity-70"
+            >
+              {isStarting ? (
+                <>
+                  <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang mở đề thi...
+                </>
+              ) : (
+                '🚀 Bắt đầu làm bài ngay'
+              )}
+            </button>
+          </form>
         </div>
       </div>
     )
@@ -528,244 +607,459 @@ function ExamContent() {
   const part2Questions = questions.filter((q) => q.type === 'true_false')
   const part3Questions = questions.filter((q) => q.type === 'drag_drop')
   const answeredCount = countAnsweredQuestions(questions, answers)
+  const progressPercent = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0
 
   if (step === 'testing')
     return (
-      <div className="min-h-screen bg-slate-50 font-sans pb-24">
-        <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 md:px-6 py-3.5 shadow-sm flex items-center justify-between gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 bg-blue-50 rounded-2xl flex items-center justify-center border border-blue-100">
-              <Clock className="text-blue-600 w-5 h-5" />
+      <div className="min-h-screen bg-[#f6f8ff] bg-study-dots pb-24">
+        {/* THANH HEADER CỐ ĐỊNH + THANH TIẾN ĐỘ */}
+        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-indigo-100 shadow-sm">
+          <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center space-x-2.5">
+              <div
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center border-2 ${
+                  timeLeft < 300
+                    ? 'bg-rose-50 border-rose-200 text-rose-500'
+                    : 'bg-sky-50 border-sky-200 text-sky-600'
+                }`}
+              >
+                <Clock className="w-5 h-5" />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[10px] uppercase font-extrabold text-slate-400 tracking-wider">Còn lại</span>
+                <span
+                  className={`text-lg font-black leading-none ${
+                    timeLeft < 300 ? 'text-rose-500 animate-pulse' : 'text-slate-800'
+                  }`}
+                >
+                  {formatTime(timeLeft)}
+                </span>
+              </div>
             </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Thời gian còn lại</span>
-              <span className={`text-lg font-black leading-none ${timeLeft < 300 ? 'text-red-500 animate-pulse' : 'text-slate-800'}`}>
-                {formatTime(timeLeft)}
-              </span>
+
+            <div className="hidden md:flex flex-col flex-1 max-w-sm mx-4">
+              <div className="flex justify-between text-[11px] font-extrabold mb-1">
+                <span className="text-slate-500">Tiến độ của {studentName}</span>
+                <span className="text-indigo-600">
+                  {answeredCount}/{questions.length} câu ({progressPercent}%)
+                </span>
+              </div>
+              <div className="w-full h-3 bg-indigo-100/80 rounded-full overflow-hidden p-0.5">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-400 via-indigo-500 to-emerald-400 rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMobileNav((v) => !v)}
+                className="lg:hidden bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-extrabold px-3 py-2.5 rounded-2xl flex items-center gap-1.5"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>
+                  {answeredCount}/{questions.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setStep('confirm')}
+                disabled={isSubmitting}
+                className="bg-gradient-to-r from-orange-400 to-amber-500 hover:from-orange-500 hover:to-amber-600 text-white text-sm font-black px-5 py-2.5 rounded-2xl border-b-4 border-orange-600 active:border-b-0 active:translate-y-0.5 flex items-center shadow-md shadow-orange-200/70 transition-all disabled:opacity-60"
+              >
+                {isSubmitting ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Send className="w-4 h-4 mr-1.5" />}
+                Nộp bài
+              </button>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center bg-slate-100 px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-600">
-            Đã làm: <span className="text-blue-600 ml-1">{answeredCount}/{questions.length} câu</span>
+          {/* Thanh tiến độ mỏng trên điện thoại */}
+          <div className="md:hidden w-full h-1.5 bg-indigo-100">
+            <div
+              className="h-full bg-gradient-to-r from-sky-400 via-indigo-500 to-emerald-400 transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
           </div>
-
-          <button
-            onClick={() => setStep('confirm')}
-            disabled={isSubmitting}
-            className="bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-sm font-bold px-5 md:px-6 py-2.5 rounded-2xl flex items-center shadow-md shadow-orange-200 active:scale-95 transition-all disabled:opacity-60"
-          >
-            {isSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
-            Nộp bài
-          </button>
         </header>
 
+        {/* BẢNG ĐIỀU HƯỚNG CÂU HỎI CHO ĐIỆN THOẠI */}
+        {showMobileNav && (
+          <div className="lg:hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white rounded-3xl p-5 w-full max-w-md shadow-2xl border-2 border-indigo-100 max-h-[75vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                  <LayoutGrid className="w-4 h-4 text-indigo-600" /> Phiếu câu hỏi ({answeredCount}/{questions.length})
+                </h3>
+                <button
+                  onClick={() => setShowMobileNav(false)}
+                  className="p-1.5 bg-slate-100 rounded-xl text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-6 gap-2">
+                {questions.map((q, idx) => {
+                  const done = isSingleQuestionDone(q, answers)
+                  return (
+                    <button
+                      key={q.id}
+                      onClick={() => scrollToQuestion(q.id)}
+                      className={`h-10 rounded-xl text-xs font-black border-2 transition ${
+                        done
+                          ? 'bg-emerald-500 border-emerald-600 text-white shadow-sm'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-indigo-300'
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {restoredNotice && (
-          <div className="max-w-2xl mx-auto px-4 md:px-6 mt-3">
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold px-4 py-3 rounded-2xl flex items-center">
+          <div className="max-w-5xl mx-auto px-4 mt-4">
+            <div className="bg-emerald-50 border-2 border-emerald-200 text-emerald-800 text-xs font-extrabold px-4 py-3 rounded-2xl flex items-center shadow-sm">
               <RotateCcw className="w-4 h-4 mr-2 text-emerald-600 flex-shrink-0" />
               Đã tự động khôi phục bài làm và thứ tự câu hỏi trước đó của em ({studentName}). Em tiếp tục làm bài nhé!
             </div>
           </div>
         )}
 
-        <main className="p-4 md:p-6 max-w-2xl mx-auto space-y-6 mt-2">
-          <DndContext
-            sensors={sensors}
-            onDragEnd={(e) => {
-              if (!e.over || !e.active) return
-              const activeData = e.active.data.current
-              const overData = e.over.data.current
-              if (activeData && overData && activeData.questionId === overData.questionId) {
-                setAnswers((prev) => ({ ...prev, [String(e.over!.id)]: activeData.word }))
-              }
-            }}
-          >
-            {part1Questions.length > 0 && (
-              <section className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200">
-                <h2 className="text-xs font-black text-blue-600 uppercase mb-5 tracking-widest flex items-center">
-                  <span className="w-2 h-2 rounded-full bg-blue-600 mr-2"></span> Phần I. Trắc nghiệm (1 đáp án đúng)
-                </h2>
-                {part1Questions.map((q, qIdx) => {
-                  const displayOpts = (q.displayOptions || []) as ShuffledSingleOption[]
-                  return (
-                    <div key={q.id} className="mb-8 last:mb-0">
-                      <div className="text-[15px] font-bold text-slate-800 mb-4 leading-relaxed">
-                        <span className="text-blue-600 mr-1.5">Câu {qIdx + 1}.</span>
-                        <span dangerouslySetInnerHTML={{ __html: stripQuestionNumberPrefix(q.content) }} />
-                      </div>
-                      <div className="space-y-3">
-                        {displayOpts.map((opt, displayIdx) => {
-                          const isSelected = answers[q.id] === opt.origIdx
-                          const label = ['A', 'B', 'C', 'D', 'E', 'F'][displayIdx] || String(displayIdx + 1)
-                          return (
-                            <button
-                              key={`${q.id}_${opt.origIdx}`}
-                              onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt.origIdx }))}
-                              className={`w-full text-left p-4 rounded-2xl border-2 flex items-center active:scale-[0.99] transition-all ${
-                                isSelected
-                                  ? 'bg-blue-50/80 border-blue-500 shadow-sm'
-                                  : 'bg-white border-slate-100 hover:bg-slate-50'
-                              }`}
-                            >
-                              <span
-                                className={`w-8 h-8 flex items-center justify-center rounded-xl flex-shrink-0 text-sm font-bold mr-3.5 transition-colors ${
-                                  isSelected ? 'bg-blue-600 text-white shadow-md shadow-blue-200' : 'bg-slate-100 text-slate-500'
+        <main className="max-w-5xl mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* CỘT TRÁI: DANH SÁCH CÂU HỎI */}
+          <div className="lg:col-span-8 space-y-6">
+            <DndContext
+              sensors={sensors}
+              onDragEnd={(e) => {
+                if (!e.over || !e.active) return
+                const activeData = e.active.data.current
+                const overData = e.over.data.current
+                if (activeData && overData && activeData.questionId === overData.questionId) {
+                  setAnswers((prev) => ({ ...prev, [String(e.over!.id)]: activeData.word }))
+                }
+              }}
+            >
+              {/* PHẦN I */}
+              {part1Questions.length > 0 && (
+                <section className="space-y-4">
+                  <div className="bg-gradient-to-r from-sky-500 to-indigo-500 text-white px-5 py-3.5 rounded-2xl shadow-md shadow-sky-200/70 flex items-center justify-between">
+                    <h2 className="text-xs md:text-sm font-black uppercase tracking-wider flex items-center gap-2">
+                      <span>📘</span> Phần I. Trắc nghiệm (1 đáp án đúng)
+                    </h2>
+                    <span className="text-xs font-extrabold bg-white/20 px-3 py-1 rounded-full">
+                      {part1Questions.length} câu
+                    </span>
+                  </div>
+
+                  {part1Questions.map((q, qIdx) => {
+                    const displayOpts = (q.displayOptions || []) as ShuffledSingleOption[]
+                    const done = isSingleQuestionDone(q, answers)
+                    return (
+                      <div
+                        key={q.id}
+                        id={`question-${q.id}`}
+                        className="scroll-mt-24 bg-white rounded-3xl p-5 md:p-6 shadow-md shadow-indigo-100/40 border-2 border-white hover:border-sky-100 transition"
+                      >
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-black px-3 py-1 rounded-xl bg-sky-100 text-sky-700">
+                            Câu {qIdx + 1}
+                          </span>
+                          {done && (
+                            <span className="text-[11px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1 border border-emerald-100">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Đã chọn
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          className="text-[15px] font-bold text-slate-800 mb-4 leading-relaxed"
+                          dangerouslySetInnerHTML={{ __html: stripQuestionNumberPrefix(q.content) }}
+                        />
+
+                        <div className="space-y-2.5">
+                          {displayOpts.map((opt, displayIdx) => {
+                            const isSelected = answers[q.id] === opt.origIdx
+                            const label = ['A', 'B', 'C', 'D', 'E', 'F'][displayIdx] || String(displayIdx + 1)
+                            return (
+                              <button
+                                key={`${q.id}_${opt.origIdx}`}
+                                onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt.origIdx }))}
+                                className={`w-full text-left p-3.5 md:p-4 rounded-2xl border-2 border-b-4 flex items-center active:translate-y-0.5 transition-all ${
+                                  isSelected
+                                    ? 'bg-sky-50 border-sky-400 border-b-sky-500 shadow-sm'
+                                    : 'bg-white border-slate-150 border-b-slate-200 hover:bg-sky-50/40 hover:border-sky-200'
                                 }`}
                               >
-                                {label}
-                              </span>
-                              <div
-                                className={`text-[15px] ${isSelected ? 'text-blue-900 font-bold' : 'text-slate-700 font-medium'}`}
-                                dangerouslySetInnerHTML={{ __html: opt.text }}
-                              />
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )
-                })}
-              </section>
-            )}
-
-            {part2Questions.length > 0 && (
-              <section className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200">
-                <h2 className="text-xs font-black text-orange-500 uppercase mb-5 tracking-widest flex items-center">
-                  <span className="w-2 h-2 rounded-full bg-orange-500 mr-2"></span> Phần II. Câu hỏi Đúng / Sai
-                </h2>
-                {part2Questions.map((q, qIdx) => {
-                  const displayOpts = (q.displayOptions || []) as ShuffledTrueFalseOption[]
-                  return (
-                    <div key={q.id} className="mb-8 last:mb-0">
-                      <div className="text-[15px] font-bold text-slate-800 mb-4 leading-relaxed">
-                        <span className="text-orange-600 mr-1.5">Câu {part1Questions.length + qIdx + 1}.</span>
-                        <span dangerouslySetInnerHTML={{ __html: stripQuestionNumberPrefix(q.content) }} />
-                      </div>
-                      <div className="space-y-4">
-                        {displayOpts.map((opt, displayIdx) => {
-                          const ansKey = `${q.id}_${opt.origIdx}`
-                          const subLabel = ['a', 'b', 'c', 'd', 'e', 'f'][displayIdx] || String(displayIdx + 1)
-                          return (
-                            <div key={ansKey} className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/60">
-                              <div className="text-[14px] font-medium text-slate-700 mb-3">
-                                <span className="font-bold text-slate-800 mr-1.5">{subLabel})</span>
-                                <span dangerouslySetInnerHTML={{ __html: stripSubOptionPrefix(opt.text) }} />
-                              </div>
-                              <div className="flex space-x-3">
-                                <button
-                                  onClick={() => setAnswers((prev) => ({ ...prev, [ansKey]: true }))}
-                                  className={`flex-1 py-2.5 rounded-xl font-bold border-2 transition-all ${
-                                    answers[ansKey] === true
-                                      ? 'bg-emerald-500 border-emerald-500 text-white shadow-md shadow-emerald-200'
-                                      : 'bg-white border-slate-200 text-slate-600 hover:bg-emerald-50'
+                                <span
+                                  className={`w-8 h-8 flex items-center justify-center rounded-xl flex-shrink-0 text-sm font-black mr-3.5 transition-colors ${
+                                    isSelected
+                                      ? 'bg-sky-500 text-white shadow-sm'
+                                      : 'bg-slate-100 text-slate-500'
                                   }`}
                                 >
-                                  Đúng
-                                </button>
-                                <button
-                                  onClick={() => setAnswers((prev) => ({ ...prev, [ansKey]: false }))}
-                                  className={`flex-1 py-2.5 rounded-xl font-bold border-2 transition-all ${
-                                    answers[ansKey] === false
-                                      ? 'bg-rose-500 border-rose-500 text-white shadow-md shadow-rose-200'
-                                      : 'bg-white border-slate-200 text-slate-600 hover:bg-rose-50'
+                                  {label}
+                                </span>
+                                <div
+                                  className={`text-[15px] leading-snug ${
+                                    isSelected ? 'text-sky-950 font-extrabold' : 'text-slate-700 font-semibold'
                                   }`}
-                                >
-                                  Sai
-                                </button>
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )
-                })}
-              </section>
-            )}
-
-            {part3Questions.length > 0 && (
-              <section className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200">
-                <h2 className="text-xs font-black text-purple-600 uppercase mb-5 tracking-widest flex items-center justify-between">
-                  <span className="flex items-center">
-                    <span className="w-2 h-2 rounded-full bg-purple-600 mr-2"></span> Phần III. Kéo thả từ khóa
-                  </span>
-                  <span className="px-2.5 py-1 bg-purple-100 text-purple-700 rounded-full text-[10px] font-bold">
-                    Chạm & Giữ
-                  </span>
-                </h2>
-                {part3Questions.map((q, qIdx) => {
-                  const dropItems = q.displayDropItems || buildDropItems(q)
-                  const dragWords = q.displayDragWords || (Array.isArray(q.options) ? q.options : [])
-
-                  const usedCounts: Record<string, number> = {}
-                  dropItems.forEach(({ dz }) => {
-                    const placed = answers[`${q.id}_${dz}`]
-                    if (placed) usedCounts[placed] = (usedCounts[placed] || 0) + 1
-                  })
-
-                  const seenCounts: Record<string, number> = {}
-
-                  return (
-                    <div key={q.id} className="mb-8 last:mb-0 border-b border-purple-100 pb-6 last:border-none">
-                      <div className="text-xs font-black text-purple-700 mb-3">
-                        Câu {part1Questions.length + part2Questions.length + qIdx + 1}
-                      </div>
-                      <div className="text-[15px] font-medium text-slate-800 bg-purple-50/40 p-5 rounded-2xl border border-purple-100 mb-5 space-y-3">
-                        {dropItems.map(({ dz, lineText }, idx) => {
-                          const dropKey = `${q.id}_${dz}`
-                          return (
-                            <div
-                              key={dropKey}
-                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/80 p-3.5 rounded-xl border border-purple-100 shadow-sm"
-                            >
-                              <span className="font-bold text-slate-700 flex-1">
-                                {idx + 1}. {lineText}
-                              </span>
-                              <DroppableZone
-                                id={dropKey}
-                                dz={dz}
-                                questionId={q.id}
-                                filledWord={answers[dropKey]}
-                                onClear={() => {
-                                  setAnswers((prev) => {
-                                    const updated = { ...prev }
-                                    delete updated[dropKey]
-                                    return updated
-                                  })
-                                }}
-                              />
-                            </div>
-                          )
-                        })}
-                      </div>
-
-                      <div className="bg-purple-50/80 p-4 rounded-2xl border border-purple-100">
-                        <p className="text-xs font-bold text-purple-500 uppercase mb-3 tracking-wider">
-                          🌟 Kéo các từ bên dưới điền vào chỗ trống (bấm vào ô đã điền nếu muốn gỡ từ):
-                        </p>
-                        <div className="flex flex-wrap gap-2.5">
-                          {dragWords.map((word, wIdx) => {
-                            const usedCount = usedCounts[word] || 0
-                            const seen = seenCounts[word] || 0
-                            seenCounts[word] = seen + 1
-                            if (seen < usedCount) return null
-                            return (
-                              <DraggableWord
-                                key={`${q.id}_word_${wIdx}`}
-                                id={`${q.id}_word_${wIdx}`}
-                                text={word}
-                                questionId={q.id}
-                              />
+                                  dangerouslySetInnerHTML={{ __html: opt.text }}
+                                />
+                              </button>
                             )
                           })}
                         </div>
                       </div>
-                    </div>
+                    )
+                  })}
+                </section>
+              )}
+
+              {/* PHẦN II */}
+              {part2Questions.length > 0 && (
+                <section className="space-y-4">
+                  <div className="bg-gradient-to-r from-orange-400 to-amber-500 text-white px-5 py-3.5 rounded-2xl shadow-md shadow-orange-200/70 flex items-center justify-between">
+                    <h2 className="text-xs md:text-sm font-black uppercase tracking-wider flex items-center gap-2">
+                      <span>📙</span> Phần II. Câu hỏi Đúng / Sai
+                    </h2>
+                    <span className="text-xs font-extrabold bg-white/20 px-3 py-1 rounded-full">
+                      {part2Questions.length} câu
+                    </span>
+                  </div>
+
+                  {part2Questions.map((q, qIdx) => {
+                    const displayOpts = (q.displayOptions || []) as ShuffledTrueFalseOption[]
+                    const done = isSingleQuestionDone(q, answers)
+                    const num = part1Questions.length + qIdx + 1
+                    return (
+                      <div
+                        key={q.id}
+                        id={`question-${q.id}`}
+                        className="scroll-mt-24 bg-white rounded-3xl p-5 md:p-6 shadow-md shadow-orange-100/40 border-2 border-white hover:border-orange-100 transition"
+                      >
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-black px-3 py-1 rounded-xl bg-orange-100 text-orange-700">
+                            Câu {num}
+                          </span>
+                          {done && (
+                            <span className="text-[11px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1 border border-emerald-100">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Đã xong
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          className="text-[15px] font-bold text-slate-800 mb-4 leading-relaxed"
+                          dangerouslySetInnerHTML={{ __html: stripQuestionNumberPrefix(q.content) }}
+                        />
+
+                        <div className="space-y-3.5">
+                          {displayOpts.map((opt, displayIdx) => {
+                            const ansKey = `${q.id}_${opt.origIdx}`
+                            const subLabel = ['a', 'b', 'c', 'd', 'e', 'f'][displayIdx] || String(displayIdx + 1)
+                            return (
+                              <div
+                                key={ansKey}
+                                className="bg-amber-50/40 p-4 rounded-2xl border-2 border-amber-100/80"
+                              >
+                                <div className="text-[14px] font-semibold text-slate-800 mb-3 leading-relaxed">
+                                  <span className="font-black text-orange-600 mr-1.5">{subLabel})</span>
+                                  <span dangerouslySetInnerHTML={{ __html: stripSubOptionPrefix(opt.text) }} />
+                                </div>
+                                <div className="flex space-x-3">
+                                  <button
+                                    onClick={() => setAnswers((prev) => ({ ...prev, [ansKey]: true }))}
+                                    className={`flex-1 py-2.5 rounded-xl font-black text-sm border-2 border-b-4 active:translate-y-0.5 transition-all ${
+                                      answers[ansKey] === true
+                                        ? 'bg-emerald-500 border-emerald-600 text-white shadow-sm'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-emerald-50 hover:border-emerald-200'
+                                    }`}
+                                  >
+                                    ✓ Đúng
+                                  </button>
+                                  <button
+                                    onClick={() => setAnswers((prev) => ({ ...prev, [ansKey]: false }))}
+                                    className={`flex-1 py-2.5 rounded-xl font-black text-sm border-2 border-b-4 active:translate-y-0.5 transition-all ${
+                                      answers[ansKey] === false
+                                        ? 'bg-rose-500 border-rose-600 text-white shadow-sm'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-200'
+                                    }`}
+                                  >
+                                    ✕ Sai
+                                  </button>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+
+              {/* PHẦN III */}
+              {part3Questions.length > 0 && (
+                <section className="space-y-4">
+                  <div className="bg-gradient-to-r from-violet-500 to-purple-600 text-white px-5 py-3.5 rounded-2xl shadow-md shadow-purple-200/70 flex items-center justify-between">
+                    <h2 className="text-xs md:text-sm font-black uppercase tracking-wider flex items-center gap-2">
+                      <span>🧩</span> Phần III. Kéo thả từ khóa
+                    </h2>
+                    <span className="text-[11px] font-extrabold bg-white/20 px-3 py-1 rounded-full">
+                      Chạm & Giữ • {part3Questions.length} câu
+                    </span>
+                  </div>
+
+                  {part3Questions.map((q, qIdx) => {
+                    const dropItems = q.displayDropItems || buildDropItems(q)
+                    const dragWords = q.displayDragWords || (Array.isArray(q.options) ? q.options : [])
+                    const done = isSingleQuestionDone(q, answers)
+                    const num = part1Questions.length + part2Questions.length + qIdx + 1
+
+                    const usedCounts: Record<string, number> = {}
+                    dropItems.forEach(({ dz }) => {
+                      const placed = answers[`${q.id}_${dz}`]
+                      if (placed) usedCounts[placed] = (usedCounts[placed] || 0) + 1
+                    })
+
+                    const seenCounts: Record<string, number> = {}
+
+                    return (
+                      <div
+                        key={q.id}
+                        id={`question-${q.id}`}
+                        className="scroll-mt-24 bg-white rounded-3xl p-5 md:p-6 shadow-md shadow-purple-100/40 border-2 border-white hover:border-purple-100 transition"
+                      >
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="text-xs font-black px-3 py-1 rounded-xl bg-purple-100 text-purple-700">
+                            Câu {num}
+                          </span>
+                          {done && (
+                            <span className="text-[11px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1 border border-emerald-100">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Đã điền đủ
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="text-[15px] font-semibold text-slate-800 bg-purple-50/50 p-4 rounded-2xl border-2 border-purple-100 mb-4 space-y-3">
+                          {dropItems.map(({ dz, lineText }, idx) => {
+                            const dropKey = `${q.id}_${dz}`
+                            return (
+                              <div
+                                key={dropKey}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-purple-100 shadow-xs"
+                              >
+                                <span className="font-bold text-slate-700 flex-1">
+                                  {idx + 1}. {lineText}
+                                </span>
+                                <DroppableZone
+                                  id={dropKey}
+                                  dz={dz}
+                                  questionId={q.id}
+                                  filledWord={answers[dropKey]}
+                                  onClear={() => {
+                                    setAnswers((prev) => {
+                                      const updated = { ...prev }
+                                      delete updated[dropKey]
+                                      return updated
+                                    })
+                                  }}
+                                />
+                              </div>
+                            )
+                          })}
+                        </div>
+
+                        <div className="bg-violet-50/70 p-4 rounded-2xl border border-violet-100">
+                          <p className="text-xs font-extrabold text-purple-600 uppercase mb-3 tracking-wider">
+                            🌟 Kéo các từ dưới đây thả vào chỗ trống (bấm ô đã điền để gỡ):
+                          </p>
+                          <div className="flex flex-wrap gap-2.5">
+                            {dragWords.map((word, wIdx) => {
+                              const usedCount = usedCounts[word] || 0
+                              const seen = seenCounts[word] || 0
+                              seenCounts[word] = seen + 1
+                              if (seen < usedCount) return null
+                              return (
+                                <DraggableWord
+                                  key={`${q.id}_word_${wIdx}`}
+                                  id={`${q.id}_word_${wIdx}`}
+                                  text={word}
+                                  questionId={q.id}
+                                />
+                              )
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+            </DndContext>
+          </div>
+
+          {/* CỘT PHẢI: PHIẾU ĐIỀU HƯỚNG CÂU HỎI CỐ ĐỊNH TRÊN MÁY TÍNH */}
+          <aside className="hidden lg:block lg:col-span-4 sticky top-24 space-y-4">
+            <div className="bg-white/95 backdrop-blur-md rounded-3xl p-5 shadow-lg shadow-indigo-100/50 border-2 border-white">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                    <LayoutGrid className="w-4 h-4" />
+                  </span>
+                  Phiếu Câu Hỏi
+                </h3>
+                <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
+                  {answeredCount}/{questions.length}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2 max-h-[52vh] overflow-y-auto pr-1">
+                {questions.map((q, idx) => {
+                  const done = isSingleQuestionDone(q, answers)
+                  return (
+                    <button
+                      key={q.id}
+                      onClick={() => scrollToQuestion(q.id)}
+                      className={`h-10 rounded-xl text-xs font-black border-2 transition-all active:scale-95 ${
+                        done
+                          ? 'bg-emerald-500 border-emerald-600 text-white shadow-xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700'
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
                   )
                 })}
-              </section>
-            )}
-          </DndContext>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-bold text-slate-500">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Đã làm ({answeredCount})
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded bg-slate-200 inline-block" /> Chưa làm ({questions.length - answeredCount})
+                </span>
+              </div>
+
+              <button
+                onClick={() => setStep('confirm')}
+                disabled={isSubmitting}
+                className="w-full mt-4 bg-gradient-to-r from-orange-400 to-amber-500 hover:from-orange-500 hover:to-amber-600 text-white text-sm font-black py-3 rounded-2xl border-b-4 border-orange-600 active:border-b-0 active:translate-y-0.5 shadow-md shadow-orange-200/70 transition-all flex items-center justify-center"
+              >
+                <Send className="w-4 h-4 mr-1.5" /> Nộp bài thi
+              </button>
+            </div>
+
+            <div className="bg-sky-50/90 border-2 border-sky-100 rounded-3xl p-4 text-xs font-bold text-sky-800 leading-relaxed">
+              💡 <strong>Mẹo nhỏ:</strong> Bấm vào ô số câu chưa có màu xanh để nhảy nhanh tới câu còn bỏ sót. Bài làm của em luôn được tự động lưu nháp an toàn!
+            </div>
+          </aside>
         </main>
       </div>
     )
@@ -773,18 +1067,20 @@ function ExamContent() {
   if (step === 'confirm') {
     const unanswered = questions.length - answeredCount
     return (
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-        <div className="bg-white p-8 rounded-3xl text-center w-full max-w-sm shadow-2xl border border-slate-100">
-          <AlertTriangle size={56} className="text-orange-500 mx-auto mb-4 animate-bounce" />
-          <h2 className="text-xl font-black text-slate-800 mb-2">Em đã chắc chắn nộp bài chưa?</h2>
-          <p className="text-slate-500 text-sm mb-4">
-            Sau khi nộp, hệ thống sẽ chấm điểm và không thể chỉnh sửa lại đáp án nữa nhé!
+      <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div className="bg-white p-7 md:p-8 rounded-[2rem] text-center w-full max-w-sm shadow-2xl border-2 border-amber-100">
+          <div className="w-16 h-16 bg-amber-100 text-orange-500 rounded-3xl flex items-center justify-center mx-auto mb-4">
+            <AlertTriangle size={34} className="animate-bounce" />
+          </div>
+          <h2 className="text-xl font-black text-slate-800 mb-2">Em chắc chắn nộp bài nhé?</h2>
+          <p className="text-slate-500 text-sm font-semibold mb-4">
+            Sau khi nộp, hệ thống sẽ chấm điểm ngay và không thể chỉnh sửa lại nữa!
           </p>
           <div
-            className={`text-xs font-bold p-3 rounded-2xl mb-6 ${
+            className={`text-xs font-extrabold p-3.5 rounded-2xl mb-6 border-2 ${
               unanswered > 0
-                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
             }`}
           >
             {unanswered > 0
@@ -795,14 +1091,14 @@ function ExamContent() {
             <button
               onClick={() => setStep('testing')}
               disabled={isSubmitting}
-              className="flex-1 bg-slate-100 hover:bg-slate-200 py-3.5 rounded-2xl font-bold text-slate-700 transition"
+              className="flex-1 bg-slate-100 hover:bg-slate-200 py-3.5 rounded-2xl font-black text-slate-700 transition"
             >
               Làm tiếp
             </button>
             <button
               onClick={handleCalculateAndSubmit}
               disabled={isSubmitting}
-              className="flex-1 bg-gradient-to-r from-orange-500 to-amber-500 text-white py-3.5 rounded-2xl font-bold flex justify-center items-center shadow-md shadow-orange-200 transition"
+              className="flex-1 bg-gradient-to-r from-orange-400 to-amber-500 text-white py-3.5 rounded-2xl border-b-4 border-orange-600 active:border-b-0 font-black flex justify-center items-center shadow-md shadow-orange-200 transition"
             >
               {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Xác nhận nộp'}
             </button>
@@ -815,29 +1111,31 @@ function ExamContent() {
   if (step === 'result') {
     if (isReviewing && reviewKey) {
       return (
-        <div className="min-h-screen bg-slate-50 font-sans pb-24">
-          <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-4 shadow-sm flex items-center justify-between">
-            <div>
-              <h1 className="text-base font-black text-slate-800">📖 Xem Lại Chi Tiết Bài Làm</h1>
-              <p className="text-xs text-blue-600 font-bold">
-                Học sinh: {studentName} • Điểm số: {score}/10
-              </p>
+        <div className="min-h-screen bg-[#f6f8ff] bg-study-dots pb-24">
+          <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-indigo-100 px-4 md:px-6 py-4 shadow-sm">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+              <div>
+                <h1 className="text-base font-black text-slate-800">📖 Xem Lại Chi Tiết Bài Làm</h1>
+                <p className="text-xs text-indigo-600 font-extrabold">
+                  Học sinh: {studentName} • Điểm số: {score}/10
+                </p>
+              </div>
+              <button
+                onClick={() => setIsReviewing(false)}
+                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-extrabold px-4 py-2.5 rounded-xl transition"
+              >
+                Quay lại bảng điểm
+              </button>
             </div>
-            <button
-              onClick={() => setIsReviewing(false)}
-              className="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold px-4 py-2 rounded-xl transition"
-            >
-              Quay lại bảng điểm
-            </button>
           </header>
 
-          <main className="p-4 md:p-6 max-w-2xl mx-auto space-y-6 mt-4">
+          <main className="p-4 md:p-6 max-w-3xl mx-auto space-y-5 mt-3">
             {questions.map((q, index) => {
               const keyData = reviewKey[q.id]
               return (
-                <div key={q.id} className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200">
+                <div key={q.id} className="bg-white rounded-3xl p-6 shadow-md shadow-indigo-100/40 border-2 border-white">
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-bold px-3 py-1 bg-slate-100 text-slate-600 rounded-full">
+                    <span className="text-xs font-black px-3 py-1 bg-indigo-50 text-indigo-700 rounded-xl">
                       Câu {index + 1} ({q.type === 'single' ? 'Trắc nghiệm' : q.type === 'true_false' ? 'Đúng/Sai' : 'Kéo thả'})
                     </span>
                   </div>
@@ -858,8 +1156,8 @@ function ExamContent() {
                         const label = ['A', 'B', 'C', 'D', 'E', 'F'][displayIdx] || String(displayIdx + 1)
 
                         let badgeStyle = 'bg-white border-slate-100 text-slate-700'
-                        if (isCorrectOpt) badgeStyle = 'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold'
-                        else if (isChosen && !isCorrectOpt) badgeStyle = 'bg-rose-50 border-rose-500 text-rose-900 font-bold'
+                        if (isCorrectOpt) badgeStyle = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
+                        else if (isChosen && !isCorrectOpt) badgeStyle = 'bg-rose-50 border-rose-400 text-rose-900 font-bold'
 
                         return (
                           <div
@@ -867,18 +1165,18 @@ function ExamContent() {
                             className={`p-3.5 rounded-2xl border-2 flex items-center justify-between gap-2 ${badgeStyle}`}
                           >
                             <div className="flex items-center">
-                              <span className="w-7 h-7 flex items-center justify-center rounded-xl bg-slate-100 text-xs font-bold mr-3 flex-shrink-0">
+                              <span className="w-7 h-7 flex items-center justify-center rounded-xl bg-slate-100 text-xs font-black mr-3 flex-shrink-0">
                                 {label}
                               </span>
                               <span dangerouslySetInnerHTML={{ __html: opt.text }} />
                             </div>
                             {isCorrectOpt && (
-                              <span className="text-xs font-bold text-emerald-600 bg-emerald-100 px-2.5 py-1 rounded-lg flex-shrink-0">
+                              <span className="text-xs font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-xl flex-shrink-0">
                                 Đáp án chuẩn ✅
                               </span>
                             )}
                             {isChosen && !isCorrectOpt && (
-                              <span className="text-xs font-bold text-rose-600 bg-rose-100 px-2.5 py-1 rounded-lg flex-shrink-0">
+                              <span className="text-xs font-extrabold text-rose-700 bg-rose-100 px-2.5 py-1 rounded-xl flex-shrink-0">
                                 Em chọn ❌
                               </span>
                             )}
@@ -898,11 +1196,11 @@ function ExamContent() {
 
                         return (
                           <div key={ansKey} className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                            <div className="text-[14px] font-medium text-slate-700 mb-2">
-                              <span className="font-bold mr-1.5">{subLabel})</span>
+                            <div className="text-[14px] font-semibold text-slate-700 mb-2">
+                              <span className="font-black mr-1.5">{subLabel})</span>
                               <span dangerouslySetInnerHTML={{ __html: stripSubOptionPrefix(opt.text) }} />
                             </div>
-                            <div className="flex items-center justify-between text-xs font-bold">
+                            <div className="flex items-center justify-between text-xs font-extrabold">
                               <span>
                                 Em chọn:{' '}
                                 <span className={studentChoice === actualCorrect ? 'text-emerald-600' : 'text-rose-600'}>
@@ -922,7 +1220,7 @@ function ExamContent() {
 
                   {q.type === 'drag_drop' && (
                     <div className="bg-purple-50/60 p-4 rounded-2xl border border-purple-100 text-xs space-y-2">
-                      <p className="font-bold text-purple-800">Kết quả kéo thả từ khóa:</p>
+                      <p className="font-black text-purple-800">Kết quả kéo thả từ khóa:</p>
                       {(q.displayDropItems || buildDropItems(q)).map(({ dz, lineText }, idx) => {
                         const studentWord = answers[`${q.id}_${dz}`] || '(Trống)'
                         const correctWord = keyData?.correct_answer?.[dz]
@@ -955,49 +1253,58 @@ function ExamContent() {
     }
 
     const isPassed = score >= 5
+    const badgeEmoji = score >= 9 ? '🏆' : score >= 8 ? '🎉' : score >= 5 ? '🌟' : '💪'
+    const headline =
+      score >= 9
+        ? `Xuất sắc tuyệt đối, ${studentName}!`
+        : score >= 8
+          ? `Giỏi lắm, ${studentName}!`
+          : isPassed
+            ? `Chúc mừng em, ${studentName}!`
+            : `Cố gắng lên, ${studentName}!`
 
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 flex items-center justify-center p-4 font-sans">
-        <div className="bg-white p-8 md:p-10 rounded-3xl text-center w-full max-w-md shadow-2xl border border-white">
+      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50 to-amber-50 bg-study-dots flex items-center justify-center p-4">
+        <div className="bg-white p-8 md:p-10 rounded-[2rem] text-center w-full max-w-md shadow-2xl border-2 border-white">
           <div
-            className={`w-20 h-20 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-inner ${
+            className={`w-20 h-20 rounded-3xl flex items-center justify-center mx-auto mb-5 shadow-inner text-4xl animate-float-slow ${
               isPassed ? 'bg-emerald-100 text-emerald-600' : 'bg-rose-100 text-rose-600'
             }`}
           >
-            <Award size={44} />
+            {badgeEmoji}
           </div>
-          <h2 className="text-2xl font-black text-slate-800 mb-1">
-            {isPassed ? `Chúc mừng em, ${studentName}!` : `Cố gắng lên, ${studentName}!`}
-          </h2>
-          <p className="text-sm text-slate-500 mb-4">
-            {isPassed ? 'Em đã hoàn thành xuất sắc bài kiểm tra.' : 'Điểm số chưa đạt yêu cầu, em cần làm lại bài thi.'}
+          <h2 className="text-2xl font-black text-slate-800 mb-1">{headline}</h2>
+          <p className="text-sm text-slate-500 font-semibold mb-4">
+            {isPassed
+              ? 'Em đã hoàn thành bài kiểm tra rất tốt!'
+              : 'Điểm số chưa đạt yêu cầu, em hãy thử làm lại để nắm chắc kiến thức nhé!'}
           </p>
-          <div className={`text-6xl font-black my-4 tracking-tight ${isPassed ? 'text-blue-600' : 'text-rose-500'}`}>
+          <div className={`text-6xl font-black my-4 tracking-tight ${isPassed ? 'text-indigo-600' : 'text-rose-500'}`}>
             {score}
-            <span className="text-2xl text-slate-400 font-bold">/10</span>
+            <span className="text-2xl text-slate-400 font-extrabold">/10</span>
           </div>
 
           {scoreResult && (
             <div className="grid grid-cols-3 gap-2 mb-5 text-[11px]">
               {scoreResult.breakdown.part1.count > 0 && (
-                <div className="bg-blue-50 p-2.5 rounded-xl border border-blue-100">
-                  <div className="text-blue-600 font-bold">Phần I</div>
+                <div className="bg-sky-50 p-2.5 rounded-2xl border border-sky-100">
+                  <div className="text-sky-600 font-extrabold">Phần I</div>
                   <div className="font-black text-slate-800">
                     {scoreResult.breakdown.part1.earned}/{scoreResult.breakdown.part1.max}đ
                   </div>
                 </div>
               )}
               {scoreResult.breakdown.part2.count > 0 && (
-                <div className="bg-orange-50 p-2.5 rounded-xl border border-orange-100">
-                  <div className="text-orange-600 font-bold">Phần II</div>
+                <div className="bg-orange-50 p-2.5 rounded-2xl border border-orange-100">
+                  <div className="text-orange-600 font-extrabold">Phần II</div>
                   <div className="font-black text-slate-800">
                     {scoreResult.breakdown.part2.earned}/{scoreResult.breakdown.part2.max}đ
                   </div>
                 </div>
               )}
               {scoreResult.breakdown.part3.count > 0 && (
-                <div className="bg-purple-50 p-2.5 rounded-xl border border-purple-100">
-                  <div className="text-purple-600 font-bold">Phần III</div>
+                <div className="bg-purple-50 p-2.5 rounded-2xl border border-purple-100">
+                  <div className="text-purple-600 font-extrabold">Phần III</div>
                   <div className="font-black text-slate-800">
                     {scoreResult.breakdown.part3.earned}/{scoreResult.breakdown.part3.max}đ
                   </div>
@@ -1007,30 +1314,37 @@ function ExamContent() {
           )}
 
           <div
-            className={`p-4 rounded-2xl text-xs font-bold mb-6 border ${
-              isPassed ? 'bg-blue-50/70 border-blue-100 text-blue-800' : 'bg-rose-50 border-rose-100 text-rose-700'
+            className={`p-4 rounded-2xl text-xs font-extrabold mb-6 border-2 ${
+              isPassed ? 'bg-sky-50/70 border-sky-100 text-sky-800' : 'bg-rose-50 border-rose-100 text-rose-700'
             }`}
           >
             {isPassed
               ? '✨ Kết quả của em đã được gửi về cho Thầy Trần Văn Liệu!'
-              : '⚠️ Điểm dưới 5.0 bắt buộc phải làm lại để nắm vững kiến thức!'}
+              : '⚠️ Điểm dưới 5.0 cần làm lại để nắm vững kiến thức nhé!'}
           </div>
 
           {isPassed ? (
             <button
               onClick={() => setIsReviewing(true)}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 rounded-2xl transition shadow-md mb-3 flex items-center justify-center active:scale-95"
+              className="w-full bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 text-white font-black py-3.5 rounded-2xl border-b-4 border-indigo-700 active:border-b-0 active:translate-y-0.5 transition shadow-md mb-3 flex items-center justify-center"
             >
-              🔍 Xem lại chi tiết đáp án
+              <Award className="w-4 h-4 mr-1.5" /> Xem lại chi tiết đáp án
             </button>
           ) : (
             <button
               onClick={handleRetryExam}
-              className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold py-3.5 rounded-2xl transition shadow-lg shadow-rose-200 mb-3 flex items-center justify-center active:scale-95"
+              className="w-full bg-rose-500 hover:bg-rose-600 text-white font-black py-3.5 rounded-2xl border-b-4 border-rose-700 active:border-b-0 active:translate-y-0.5 transition shadow-lg shadow-rose-200 mb-3 flex items-center justify-center"
             >
               🔄 Làm lại bài kiểm tra ngay
             </button>
           )}
+
+          <Link
+            href="/"
+            className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold py-3 rounded-2xl transition flex items-center justify-center text-sm"
+          >
+            <Home className="w-4 h-4 mr-1.5" /> Quay về trang chủ
+          </Link>
         </div>
       </div>
     )
@@ -1043,8 +1357,8 @@ export default function RealExamInterface() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-slate-100">
-          <Loader2 className="w-10 h-10 animate-spin text-blue-600" />
+        <div className="min-h-screen flex items-center justify-center bg-sky-50">
+          <Loader2 className="w-10 h-10 animate-spin text-indigo-500" />
         </div>
       }
     >

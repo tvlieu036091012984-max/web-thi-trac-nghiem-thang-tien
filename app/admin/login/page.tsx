@@ -40,12 +40,12 @@ export default function AdminLoginPage() {
     }
   }
 return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-orange-50 flex items-center justify-center p-4 font-sans">
-      <div className="bg-white/95 backdrop-blur-md p-8 md:p-10 rounded-3xl shadow-2xl w-full max-w-md border border-white">
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-indigo-50/80 to-amber-50/80 bg-study-dots flex items-center justify-center p-4">
+      <div className="bg-white/95 backdrop-blur-md p-8 md:p-10 rounded-[2rem] shadow-2xl shadow-indigo-100/70 w-full max-w-md border-2 border-white">
         
         {/* LOGO & TIÊU ĐỀ */}
         <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-200">
+          <div className="w-16 h-16 bg-gradient-to-tr from-sky-500 to-indigo-600 rounded-3xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-indigo-200 animate-float-slow">
             <GraduationCap className="text-white w-9 h-9" />
           </div>
           <h1 className="text-2xl font-black text-slate-800 tracking-tight">CỔNG QUẢN TRỊ HỆ THỐNG</h1>
@@ -95,7 +95,7 @@ return (
           <button 
             type="submit" 
             disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl transition shadow-lg shadow-blue-200 active:scale-95 text-sm flex items-center justify-center disabled:opacity-70"
+            className="w-full bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-black py-4 rounded-2xl border-b-4 border-indigo-700 active:border-b-0 active:translate-y-0.5 transition shadow-lg shadow-indigo-200 text-sm flex items-center justify-center disabled:opacity-70"
           >
             {loading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : "🔓 Đăng Nhập Hệ Thống"}
           </button>
