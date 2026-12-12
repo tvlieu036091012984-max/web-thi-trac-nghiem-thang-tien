@@ -11,6 +11,7 @@ export default function UploadExam() {
   const [parsedData, setParsedData] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [saveStatus, setSaveStatus] = useState('')
   const [error, setError] = useState('')
   const [examTitle, setExamTitle] = useState('🌟 ĐỀ KIỂM TRA ĐÁNH GIÁ THƯỜNG XUYÊN - MÔN KHTN')
   const [saveSuccess, setSaveSuccess] = useState('')
@@ -41,21 +42,85 @@ export default function UploadExam() {
     checkAuth()
   }, [router])
 
-  const uploadCompressedImage = async (dataUrl: string): Promise<string> => {
-    try {
-      const res = await fetch('/api/admin/upload-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl }),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        if (json.url) return json.url
-      }
-    } catch {
-      // Fallback sang WebP Base64 nếu chưa tạo bucket Storage
+  // Upload song song toàn bộ ảnh duy nhất theo từng lô gọn nhẹ khi bấm Lưu
+  const uploadAllImagesInQuestions = async (questions: any[]): Promise<any[]> => {
+    const dataUrlRegex = /data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+/g
+    const uniqueUrlsSet = new Set<string>()
+
+    const scanText = (str: unknown) => {
+      if (typeof str !== 'string') return
+      const matches = str.match(dataUrlRegex)
+      if (matches) matches.forEach((m) => uniqueUrlsSet.add(m))
     }
-    return dataUrl
+
+    questions.forEach((q) => {
+      scanText(q.content)
+      if (Array.isArray(q.options)) {
+        q.options.forEach((opt: any) => {
+          if (typeof opt === 'string') scanText(opt)
+          else if (opt && typeof opt.text === 'string') scanText(opt.text)
+        })
+      }
+    })
+
+    const uniqueList = Array.from(uniqueUrlsSet)
+    if (uniqueList.length === 0) return questions
+
+    // Gom thành từng lô tối đa 12 ảnh và <= 1.5MB mỗi request để vượt xa giới hạn Vercel & chạy cực nhanh
+    const batches: string[][] = []
+    let currentBatch: string[] = []
+    let currentBytes = 0
+    for (const item of uniqueList) {
+      if (currentBatch.length >= 12 || (currentBatch.length > 0 && currentBytes + item.length > 1_500_000)) {
+        batches.push(currentBatch)
+        currentBatch = []
+        currentBytes = 0
+      }
+      currentBatch.push(item)
+      currentBytes += item.length
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch)
+
+    const urlMap = new Map<string, string>()
+    let uploadedCount = 0
+
+    for (const batch of batches) {
+      setSaveStatus(`Đang tải ảnh lên Storage (${uploadedCount}/${uniqueList.length})...`)
+      try {
+        const res = await fetch('/api/admin/upload-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrls: batch }),
+        })
+        if (res.ok) {
+          const json = await res.json()
+          const urls: (string | null)[] = json.urls || []
+          batch.forEach((orig, idx) => {
+            if (urls[idx]) urlMap.set(orig, urls[idx]!)
+          })
+        }
+      } catch {
+        // Fallback giữ nguyên WebP Base64 cho lô này nếu mạng lỗi
+      }
+      uploadedCount += batch.length
+    }
+
+    if (urlMap.size === 0) return questions
+
+    const replaceInText = (str: string) =>
+      str.replace(dataUrlRegex, (match) => urlMap.get(match) || match)
+
+    return questions.map((q) => ({
+      ...q,
+      content: typeof q.content === 'string' ? replaceInText(q.content) : q.content,
+      options: Array.isArray(q.options)
+        ? q.options.map((opt: any) => {
+            if (typeof opt === 'string') return replaceInText(opt)
+            if (opt && typeof opt.text === 'string') return { ...opt, text: replaceInText(opt.text) }
+            return opt
+          })
+        : q.options,
+    }))
   }
 
   // Nén thông minh: Giữ nét cho biểu đồ/hình vẽ lớn, nén nhẹ cho công thức nhỏ
@@ -231,33 +296,37 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     try {
       const reader = new FileReader()
       reader.onload = async (event) => {
-        const arrayBuffer = event.target?.result as ArrayBuffer
-        const options = {
-          convertImage: mammoth.images.imgElement(function(image) {
-            return image.read("base64").then(function(imageBuffer) {
-              return compressImageBase64(imageBuffer, image.contentType).then(function(compressedSrc) {
-                return uploadCompressedImage(compressedSrc).then(function(finalSrc) {
+        try {
+          const arrayBuffer = event.target?.result as ArrayBuffer
+          const options = {
+            convertImage: mammoth.images.imgElement(function(image) {
+              return image.read("base64").then(function(imageBuffer) {
+                return compressImageBase64(imageBuffer, image.contentType).then(function(compressedSrc) {
                   return {
-                    src: finalSrc,
+                    src: compressedSrc,
                     style: "display: inline-block; vertical-align: middle; max-height: 44px; max-width: 100%;"
                   };
                 });
               });
-            });
-          })
-        };
+            })
+          };
 
-        const result = await mammoth.convertToHtml({ arrayBuffer }, options)
-        const parsed = parseWordHtml(result.value)
-        setParsedData(parsed)
-        const p1Count = parsed.filter((q) => q.type === 'single').length
-        const p2Count = parsed.filter((q) => q.type === 'true_false').length
-        const p3Count = parsed.filter((q) => q.type === 'drag_drop').length
-        const suggested = suggestPartScores(p1Count, p2Count, p3Count)
-        setPart1Score(suggested.part1)
-        setPart2Score(suggested.part2)
-        setPart3Score(suggested.part3)
-        setLoading(false)
+          const result = await mammoth.convertToHtml({ arrayBuffer }, options)
+          const parsed = parseWordHtml(result.value)
+          setParsedData(parsed)
+          const p1Count = parsed.filter((q) => q.type === 'single').length
+          const p2Count = parsed.filter((q) => q.type === 'true_false').length
+          const p3Count = parsed.filter((q) => q.type === 'drag_drop').length
+          const suggested = suggestPartScores(p1Count, p2Count, p3Count)
+          setPart1Score(suggested.part1)
+          setPart2Score(suggested.part2)
+          setPart3Score(suggested.part3)
+        } catch {
+          setError('Lỗi khi đọc file. Yêu cầu định dạng .docx hợp lệ!')
+        } finally {
+          setLoading(false)
+          e.target.value = ''
+        }
       }
       reader.readAsArrayBuffer(file)
     } catch (err) {
@@ -267,12 +336,15 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
 
   const handleSaveToDatabase = async () => {
     if (parsedData.length === 0) return
-    setIsSaving(true); setError(''); setSaveSuccess('')
+    setIsSaving(true); setError(''); setSaveSuccess(''); setSaveStatus('Đang chuẩn bị dữ liệu...')
 
     try {
-      const p1Count = parsedData.filter((q) => q.type === 'single').length
-      const p2Count = parsedData.filter((q) => q.type === 'true_false').length
-      const p3Count = parsedData.filter((q) => q.type === 'drag_drop').length
+      const preparedQuestions = await uploadAllImagesInQuestions(parsedData)
+      setSaveStatus('Đang lưu đề thi vào hệ thống...')
+
+      const p1Count = preparedQuestions.filter((q) => q.type === 'single').length
+      const p2Count = preparedQuestions.filter((q) => q.type === 'true_false').length
+      const p3Count = preparedQuestions.filter((q) => q.type === 'drag_drop').length
 
       const res = await fetch('/api/admin/exams', {
         method: 'POST',
@@ -296,7 +368,7 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
             },
           },
           exam_password: examPassword ? examPassword.trim() : null,
-          questions: parsedData,
+          questions: preparedQuestions,
         }),
       })
 
@@ -309,6 +381,7 @@ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       setError(err.message)
     } finally {
       setIsSaving(false)
+      setSaveStatus('')
     }
   }
 return (
@@ -628,7 +701,7 @@ return (
               >
                 {isSaving ? (
                   <>
-                    <Loader2 className="w-5 h-5 mr-2 animate-spin" /> Đang lưu...
+                    <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {saveStatus || 'Đang lưu...'}
                   </>
                 ) : (
                   <>

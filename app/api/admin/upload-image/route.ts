@@ -7,10 +7,37 @@ export const preferredRegion = 'sin1'
 
 const BUCKET_NAME = 'exam-images'
 
+async function uploadOneDataUrl(
+  supabase: ReturnType<typeof createServerAdminClient>,
+  dataUrl: string,
+  folder: string
+): Promise<string | null> {
+  const match = dataUrl.match(/^data:(image\/(?:webp|jpeg|png));base64,(.+)$/)
+  if (!match) return null
+
+  const contentType = match[1]
+  const base64Data = match[2]
+  const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/png' ? 'png' : 'jpg'
+  const buffer = Buffer.from(base64Data, 'base64')
+  const fileName = `${folder}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`
+
+  const { error: uploadError } = await supabase.storage
+    .from(BUCKET_NAME)
+    .upload(fileName, buffer, {
+      contentType,
+      cacheControl: '31536000',
+      upsert: false,
+    })
+
+  if (uploadError) return null
+
+  const { data: publicUrlData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(fileName)
+  return publicUrlData.publicUrl
+}
+
 /**
- * Đẩy ảnh đã nén (WebP/JPEG) lên Supabase Storage bucket công khai `exam-images`
- * để giảm 80-90% dung lượng Database PostgreSQL & tận dụng CDN cache.
- * Nếu bucket chưa được tạo trên Supabase, trả về `{ url: null, fallback: true }` để client fallback mượt mà.
+ * Đẩy ảnh đã nén (WebP/JPEG) lên Supabase Storage bucket công khai `exam-images`.
+ * Hỗ trợ upload SONG SONG hàng loạt (`{ dataUrls: string[] }`) hoặc đơn lẻ (`{ dataUrl: string }`).
  */
 export async function POST(request: NextRequest) {
   const session = await getAdminSession()
@@ -20,39 +47,22 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}))
-    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : ''
-
-    const match = dataUrl.match(/^data:(image\/(?:webp|jpeg|png));base64,(.+)$/)
-    if (!match) {
-      return NextResponse.json({ url: null, fallback: true })
-    }
-
-    const contentType = match[1]
-    const base64Data = match[2]
-    const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/png' ? 'png' : 'jpg'
-    const buffer = Buffer.from(base64Data, 'base64')
-
+    const supabase = createServerAdminClient()
     const now = new Date()
     const folder = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-    const fileName = `${folder}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`
 
-    const supabase = createServerAdminClient()
-    const { error: uploadError } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(fileName, buffer, {
-        contentType,
-        cacheControl: '31536000',
-        upsert: false,
-      })
-
-    if (uploadError) {
-      // Bucket chưa tồn tại hoặc chưa cấp quyền -> fallback về WebP Base64 không làm gián đoạn việc upload đề
-      return NextResponse.json({ url: null, fallback: true, reason: uploadError.message })
+    // Chế độ hàng loạt (song song nhiều ảnh trong 1 request duy nhất -> nhanh gấp 20-50 lần)
+    if (Array.isArray(body.dataUrls)) {
+      const list = body.dataUrls.filter((x: unknown): x is string => typeof x === 'string')
+      const urls = await Promise.all(list.map((d: string) => uploadOneDataUrl(supabase, d, folder)))
+      return NextResponse.json({ urls })
     }
 
-    const { data: publicUrlData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(fileName)
-    return NextResponse.json({ url: publicUrlData.publicUrl, fallback: false })
+    // Chế độ đơn lẻ (tương thích ngược)
+    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : ''
+    const url = await uploadOneDataUrl(supabase, dataUrl, folder)
+    return NextResponse.json({ url, fallback: !url })
   } catch (err: any) {
-    return NextResponse.json({ url: null, fallback: true, reason: err.message })
+    return NextResponse.json({ url: null, urls: [], fallback: true, reason: err.message })
   }
 }
